@@ -1,0 +1,23 @@
+/* Design tokens of the Base44 SkillStream app (shadcn defaults), namespaced with --lms-* so they
+   cannot clash with this app's own Tailwind colours (primary, secondary, background ...). */
+:root {
+  --lms-background: 0 0% 100%;
+  --lms-foreground: 0 0% 3.9%;
+  --lms-card: 0 0% 100%;
+  --lms-card-foreground: 0 0% 3.9%;
+  --lms-popover: 0 0% 100%;
+  --lms-popover-foreground: 0 0% 3.9%;
+  --lms-primary: 0 0% 9%;
+  --lms-primary-foreground: 0 0% 98%;
+  --lms-secondary: 0 0% 96.1%;
+  --lms-secondary-foreground: 0 0% 9%;
+  --lms-muted: 0 0% 96.1%;
+  --lms-muted-foreground: 0 0% 45.1%;
+  --lms-accent: 0 0% 96.1%;
+  --lms-accent-foreground: 0 0% 9%;
+  --lms-destructive: 0 84.2% 60.2%;
+  --lms-destructive-foreground: 0 0% 98%;
+  --lms-border: 0 0% 89.8%;
+  --lms-input: 0 0% 89.8%;
+  --lms-ring: 0 0% 3.9%;
+}

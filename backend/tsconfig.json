@@ -1,0 +1,19 @@
+{
+  // Everything in the backend is TypeScript and fully strict (strict: true covers noImplicitAny,
+  // strictNullChecks and the other strict checks).
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "commonjs",
+    "esModuleInterop": true,
+    "resolveJsonModule": true,
+    "skipLibCheck": true,
+
+    "strict": true,
+
+    "rootDir": ".",
+    "outDir": "dist",
+    "sourceMap": true
+  },
+  "include": ["**/*.ts"],
+  "exclude": ["node_modules", "dist", "uploads"]
+}

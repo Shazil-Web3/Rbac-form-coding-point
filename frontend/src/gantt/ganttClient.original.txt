@@ -1,0 +1,12 @@
+import { createClient } from '@ganttApi/sdk';
+import { appParams } from '@/lib/app-params';
+
+const { appId, token, functionsVersion, appBaseUrl } = appParams;
+
+export const ganttApi = createClient({
+  appId,
+  token,
+  functionsVersion,
+  serverUrl: '',
+  appBaseUrl
+});

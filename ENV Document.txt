@@ -1,0 +1,38 @@
+# ==============================================================================
+# PRODOC BACKEND ENVIRONMENT CONFIGURATION (.env)
+# ==============================================================================
+
+# --- Server & Runtime Environment ---
+PORT=5000
+NODE_ENV=development
+
+# --- Client & CORS Configuration ---
+# Frontend URL used for invitation links and CORS
+CLIENT_URL=http://localhost:3000
+# Comma-separated list of allowed origins (localhost origins are auto-permitted in dev)
+ALLOWED_ORIGINS=http://localhost:3000,http://127.0.0.1:3000,http://localhost:5173
+
+# Reverse proxy trust setting (set to 'true' or '1' when behind Nginx / Cloudflare)
+TRUST_PROXY=false
+PORT=5000
+
+# --- Database Configuration (PostgreSQL / Neon ONLY, no MySQL) ---
+# App runs as app_runtime only, never owner. Migrate uses migration_admin in migrate.env.
+# Database SSL/TLS (used for cloud databases like AWS RDS)
+DATABASE_URL=postgres://app_runtime:XXXXXXX@YYYYY/neondb?sslmode=require&channel_binding=require
+
+
+# --- JWT Authentication & Cryptographic Keys ---
+ACCESS_SECRET=<access_secret>
+REFRESH_SECRET=<refresh_secret>
+ENCRYPTION_KEY=<encryption_key>
+
+
+# --- Email & SMTP Service (SparkPost / Custom SMTP) ---
+FROM_EMAIL=genexinc@hotmail.com
+SPARKPOST_PASSWORD=<sparkpost_password>
+# --- AI Integrations ---
+# Google Gemini API key for document summary and AI features
+GEMINI_API_KEY=<gemini_api_key>
+
+SUPER_ADMIN_EMAILS=admin123@gmail.com

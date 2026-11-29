@@ -1,0 +1,4 @@
+# --- Database Migration (PostgreSQL / Neon ONLY, no MySQL) ---
+# Migrate runs as migration_admin only, never owner, never app_runtime.
+# App uses app_runtime in backend/.env. Get real passwords from Neon - Roles - Reset password.
+MIGRATION_DATABASE_URL=postgres://migration_admin:XXX@YYY/neondb?sslmode=require&channel_binding=require
