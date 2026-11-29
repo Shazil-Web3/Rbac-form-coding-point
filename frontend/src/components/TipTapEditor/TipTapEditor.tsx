@@ -773,7 +773,7 @@ const TipTapEditor = ({
     shell.style.setProperty('--tt-sticky-top', `${nav && navStaysVisible ? (nav as HTMLElement).offsetHeight : 0}px`);
     const bar = shell.querySelector('.tt-bar');
     shell.style.setProperty('--tt-bar-h', `${bar ? (bar as HTMLElement).offsetHeight : 40}px`);
-  });
+  }, [liveEditor, isFullscreen, readOnly, isPreviewMode]);
 
   useEffect(() => {
     if (!isFullscreen) return undefined;

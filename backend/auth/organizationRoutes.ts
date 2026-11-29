@@ -11,8 +11,11 @@ import { userHasPermission } from "../access/accessControl";
 
 // True when the user holds Temporary View (Auditor) or Consultant: both are scoped
 // to a single document and never browse the org directory.
-async function isScopedDirectoryUser(pool: any, userId: any): Promise<boolean> {
+async function isScopedDirectoryUser(pool: any, userId: any, authUser?: Request["user"]): Promise<boolean> {
   if (!userId) return false;
+  if (authUser?.activeRoleKeys && String(authUser.id) === String(userId)) {
+    return authUser.activeRoleKeys.includes('temporary_view') || authUser.activeRoleKeys.includes('consultant');
+  }
   const { rows: grants }: any = await pool.raw.query(
     `SELECT DISTINCT r.role_key FROM user_roles ur
      JOIN roles r ON r.id = ur.role_id
@@ -68,7 +71,7 @@ app.get('/api/departments/:orgId', authenticateToken, async (req: Request, res: 
     if (!verifyOrgAndRole(req, res, orgId, false)) return;
     // The org directory is closed to scoped roles: Auditors see one document,
     // Consultants see one document, neither browses departments.
-    if (await isScopedDirectoryUser(pool, req.user!.userId || req.user!.id)) {
+    if (await isScopedDirectoryUser(pool, req.user!.userId || req.user!.id, req.user)) {
       return res.status(403).json({ error: 'Access denied' });
     }
 
@@ -185,7 +188,7 @@ app.get('/api/sites/:orgId', authenticateToken, async (req: Request, res: Respon
     const { orgId } = req.params;
     if (!verifyOrgAndRole(req, res, orgId, false)) return;
     // The org directory is closed to scoped roles.
-    if (await isScopedDirectoryUser(pool, req.user!.userId || req.user!.id)) {
+    if (await isScopedDirectoryUser(pool, req.user!.userId || req.user!.id, req.user)) {
       return res.status(403).json({ error: 'Access denied' });
     }
 

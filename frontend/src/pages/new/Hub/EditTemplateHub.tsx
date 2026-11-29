@@ -2,6 +2,9 @@ import React, { useState, useEffect } from 'react';
 import { useParams, useNavigate, useSearchParams } from 'react-router-dom';
 import { useAuth } from '../../../utils/authService';
 import apiClient from '../../../api/apiClient';
+import { cachedGet } from '../../../api/cachedGet';
+import { listDepartments, listOrgMembers } from '../../../api/users';
+import { listCategories, listTemplates } from '../../../api/templates';
 import MainLayout from '../../../components/new/tailwind/MainLayout';
 import EditTemplate from '../../../components/Home/components/Dashboard/Templates/EditTemplate';
 import ReviseTemplate from '../../../components/Home/components/Dashboard/Templates/ReviseTemplate';
@@ -53,37 +56,41 @@ export default function EditTemplateHub() {
 
     try {
       setLoading(true);
-      const [tempRes, usersRes, catRes, deptRes, allTempsRes] = await Promise.allSettled([
-        apiClient.get(`/api/get_template/${tempId}`),
-        apiClient.get('/api/users').catch(() => apiClient.get(`/api/org_members/${userId}`)),
-        apiClient.get(`/api/template_categories/${orgId}`),
-        apiClient.get(`/api/departments/${orgId}`),
-        apiClient.get(`/api/templates/${userId}`)
-      ]);
+      const tempPromise = apiClient
+        .get(`/api/get_template/${tempId}`)
+        .then((res) => {
+          if (res?.data) {
+            const raw = res.data;
+            setTemplate(raw?.template || raw);
+          }
+        })
+        .catch((err) => {
+          console.error('Error loading template:', err);
+        })
+        .finally(() => {
+          setLoading(false);
+        });
 
-      if (tempRes.status === 'fulfilled' && tempRes.value?.data) {
-        const raw = tempRes.value.data;
-        setTemplate(raw?.template || raw);
-      }
-      if (usersRes.status === 'fulfilled') {
-        const raw = usersRes.value?.data;
-        setUsers(Array.isArray(raw) ? raw : raw?.data || []);
-      }
-      if (catRes.status === 'fulfilled') {
-        const raw = catRes.value?.data;
-        setCategories(Array.isArray(raw) ? raw : raw?.data || []);
-      }
-      if (deptRes.status === 'fulfilled') {
-        const raw = deptRes.value?.data;
-        setDepartments(Array.isArray(raw) ? raw : raw?.data || []);
-      }
-      if (allTempsRes.status === 'fulfilled') {
-        const raw = allTempsRes.value?.data;
-        setTemplates(Array.isArray(raw) ? raw : raw?.data || []);
-      }
+      const usersPromise = cachedGet('/api/users')
+        .catch(() => listOrgMembers(userId))
+        .then((raw) => setUsers(Array.isArray(raw) ? raw : raw?.data || []))
+        .catch(() => {});
+
+      const catPromise = listCategories(orgId)
+        .then((raw) => setCategories(Array.isArray(raw) ? raw : raw?.data || []))
+        .catch(() => {});
+
+      const deptPromise = listDepartments(orgId)
+        .then((raw) => setDepartments(Array.isArray(raw) ? raw : raw?.data || []))
+        .catch(() => {});
+
+      const allTempsPromise = listTemplates(userId)
+        .then((raw) => setTemplates(Array.isArray(raw) ? raw : raw?.data || []))
+        .catch(() => {});
+
+      await Promise.allSettled([tempPromise, usersPromise, catPromise, deptPromise, allTempsPromise]);
     } catch (err) {
       console.error('Error loading template dependencies:', err);
-    } finally {
       setLoading(false);
     }
   };

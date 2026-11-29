@@ -22,6 +22,26 @@ interface UseObsoleteReferencesArgs {
   elements?: unknown;
 }
 
+function mightContainDocumentReferences(content: unknown, elements: unknown): boolean {
+  const contentStr = typeof content === 'string' ? content : (content ? JSON.stringify(content) : '');
+  if (contentStr && (/\/document\//i.test(contentStr) || /data-doc-id/i.test(contentStr))) {
+    return true;
+  }
+  let parsedElements: any = elements;
+  if (typeof parsedElements === 'string') {
+    try {
+      parsedElements = JSON.parse(parsedElements);
+    } catch {
+      parsedElements = null;
+    }
+  }
+  if (parsedElements && typeof parsedElements === 'object') {
+    if (Array.isArray(parsedElements.references) && parsedElements.references.length > 0) return true;
+    if (Array.isArray(parsedElements.manualReferences) && parsedElements.manualReferences.length > 0) return true;
+  }
+  return false;
+}
+
 export function useObsoleteReferences({ sourceType = 'document', sourceId = null, content = null, elements = null }: UseObsoleteReferencesArgs) {
   const [obsoleteDocs, setObsoleteDocs] = useState<ObsoleteReferenceDoc[]>([]);
   const [hasObsolete, setHasObsolete] = useState(false);
@@ -29,6 +49,11 @@ export function useObsoleteReferences({ sourceType = 'document', sourceId = null
   const timeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const check = useCallback(async () => {
+    if (!sourceId && !mightContainDocumentReferences(content, elements)) {
+      setHasObsolete(false);
+      setObsoleteDocs([]);
+      return;
+    }
     try {
       setIsChecking(true);
       const res = await checkObsoleteReferences({

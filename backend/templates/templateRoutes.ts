@@ -101,7 +101,7 @@ app.get('/api/template-version-notice/:templateId', authenticateToken, async (re
 app.get('/api/templates/:userId', authenticateToken, async (req: Request, res: Response) => {
   try {
     const userId = req.user!.userId;
-    const templates = await dbOps.getTemplates(userId);
+    const templates = await dbOps.getTemplates(userId, req.user);
     res.json(templates);
   } catch (error) {
     console.error('Error fetching templates:', error);
@@ -115,20 +115,20 @@ app.get('/api/get_template/:templateId', authenticateToken, async (req: Request,
     const templateId = req.params.templateId;
     const userId = req.user!.userId;
 
-    const isAuthorized = await assertUserTemplateAccess(templateId, userId, pool, 'read');
+    const [isAuthorized, [templates]] = await Promise.all([
+      assertUserTemplateAccess(templateId, userId, pool, 'read'),
+      pool.execute(
+        `SELECT t.*, u.email AS created_by_email, u.email AS author_email,
+                CONCAT_WS(' ', u.first_name, u.last_name) AS created_by_name
+         FROM templates t
+         LEFT JOIN users u ON t.created_by = u.id
+         WHERE t.id = ?`,
+        [templateId]
+      ),
+    ]);
     if (!isAuthorized) {
       return res.status(403).json({ error: 'Access denied' });
     }
-
-    // The author's email and full name are joined in so the frontend can show who owns the template.
-    const [templates] = await pool.execute(
-      `SELECT t.*, u.email AS created_by_email, u.email AS author_email,
-              CONCAT_WS(' ', u.first_name, u.last_name) AS created_by_name
-       FROM templates t
-       LEFT JOIN users u ON t.created_by = u.id
-       WHERE t.id = ?`,
-      [templateId]
-    );
 
     if (templates.length === 0) {
       return res.status(404).json({ error: 'Template not found' });
@@ -596,13 +596,19 @@ app.put('/api/update_template/:templateId', authenticateToken, async (req: Reque
     const templateId = req.params.templateId;
     const userId = req.user!.userId;
 
-    const isAuthorized = await assertUserTemplateAccess(templateId, userId, pool, 'edit');
+    const [isAuthorized, [existingTemplateRows]] = await Promise.all([
+      assertUserTemplateAccess(templateId, userId, pool, 'edit'),
+      pool.execute(
+        'SELECT id, organization_id, name, status, version, revision_parent_id, template_structure, template_approvers FROM templates WHERE id = ?',
+        [templateId]
+      ),
+    ]);
     if (!isAuthorized) {
       return res.status(403).json({ success: false, error: 'Access denied' });
     }
 
-    const [lockRows] = await pool.execute('SELECT status FROM templates WHERE id = ?', [req.params.templateId]);
-    const lockReason = lockViolation(lockRows?.[0]?.status, req.body);
+    const existingTemplate = existingTemplateRows?.[0] || null;
+    const lockReason = lockViolation(existingTemplate?.status, req.body);
     if (lockReason) return res.status(403).json({ success: false, error: lockReason, message: lockReason });
 
     // Old check: only role 'admin' could publish. Now publishing needs the templates.approve permission (RBAC).
@@ -627,8 +633,7 @@ app.put('/api/update_template/:templateId', authenticateToken, async (req: Reque
     // Only transitions FROM a non-archive status are guarded; steps inside the
     // archive flow itself (e.g. reverting to archive_draft) are left alone.
     if (['archive_draft', 'pending_archive_review', 'pending_archive_approval', 'archived'].includes(String(req.body?.status || '').toLowerCase())) {
-      const [currTplStatusRows] = await pool.execute('SELECT status FROM templates WHERE id = ?', [templateId]);
-      const currentTplStatus = String(currTplStatusRows?.[0]?.status || '').toLowerCase();
+      const currentTplStatus = String(existingTemplate?.status || '').toLowerCase();
       if (!['archive_draft', 'pending_archive_review', 'archive_reviewed', 'pending_archive_approval', 'archived', 'old'].includes(currentTplStatus)) {
         const [tplRevChildren] = await pool.execute(
           `SELECT id FROM templates WHERE revision_parent_id = ? AND status IN ('draft','pending_revision','pending_review','reviewed','pending_approval','approved','archive_draft','pending_archive_review','archive_reviewed','pending_archive_approval') LIMIT 1`,
@@ -676,35 +681,32 @@ app.put('/api/update_template/:templateId', authenticateToken, async (req: Reque
     // Handle basic fields
     if (name !== undefined) {
       const trimmedName = typeof name === 'string' ? name.trim() : name;
-      if (trimmedName) {
+      if (trimmedName && existingTemplate) {
         // Validate name uniqueness against unrelated templates/documents in org
-        const [currRows] = await pool.execute('SELECT name, organization_id, revision_parent_id FROM templates WHERE id = ?', [templateId]);
-        if (currRows && currRows.length > 0) {
-          const orgId = currRows[0].organization_id || 1;
-          const currName = (currRows[0].name || '').trim();
-          if (trimmedName.toLowerCase() !== currName.toLowerCase()) {
-            let familyIds = [String(templateId)];
-            const rootId = currRows[0].revision_parent_id || templateId;
-            familyIds.push(String(rootId));
-            try {
-              const [famRows] = await pool.execute('SELECT id FROM templates WHERE revision_parent_id = ? OR id = ?', [rootId, rootId]);
-              famRows.forEach((r: any) => familyIds.push(String(r.id)));
-            } catch (_) {}
-            familyIds = Array.from(new Set(familyIds));
+        const orgId = existingTemplate.organization_id || 1;
+        const currName = (existingTemplate.name || '').trim();
+        if (trimmedName.toLowerCase() !== currName.toLowerCase()) {
+          let familyIds = [String(templateId)];
+          const rootId = existingTemplate.revision_parent_id || templateId;
+          familyIds.push(String(rootId));
+          try {
+            const [famRows] = await pool.execute('SELECT id FROM templates WHERE revision_parent_id = ? OR id = ?', [rootId, rootId]);
+            famRows.forEach((r: any) => familyIds.push(String(r.id)));
+          } catch (_) {}
+          familyIds = Array.from(new Set(familyIds));
 
-            const placeholders = familyIds.map(() => '?').join(',');
-            const [conflictRows] = await pool.execute(
-              `SELECT 'template' as type FROM templates WHERE LOWER(TRIM(name)) = LOWER(?) AND organization_id = ? AND id NOT IN (${placeholders})
-               UNION ALL
-               SELECT 'document' as type FROM documents WHERE LOWER(TRIM(title)) = LOWER(?) AND organization_id = ?`,
-              [trimmedName, orgId, ...familyIds, trimmedName, orgId]
-            );
-            if (conflictRows && conflictRows.length > 0) {
-              return res.status(409).json({
-                success: false,
-                message: 'A template or document with this exact name already exists in your organization. Please choose a unique name.'
-              });
-            }
+          const placeholders = familyIds.map(() => '?').join(',');
+          const [conflictRows] = await pool.execute(
+            `SELECT 'template' as type FROM templates WHERE LOWER(TRIM(name)) = LOWER(?) AND organization_id = ? AND id NOT IN (${placeholders})
+             UNION ALL
+             SELECT 'document' as type FROM documents WHERE LOWER(TRIM(title)) = LOWER(?) AND organization_id = ?`,
+            [trimmedName, orgId, ...familyIds, trimmedName, orgId]
+          );
+          if (conflictRows && conflictRows.length > 0) {
+            return res.status(409).json({
+              success: false,
+              message: 'A template or document with this exact name already exists in your organization. Please choose a unique name.'
+            });
           }
         }
       }
@@ -754,17 +756,12 @@ app.put('/api/update_template/:templateId', authenticateToken, async (req: Reque
       templateStructureUpdates.includeTableOfContents = includeTableOfContents;
     }
 
-    // Only fetch current template structure if we have updates to merge
+    // Reuse the template_structure fetched above if we have updates to merge
     if (Object.keys(templateStructureUpdates).length > 0) {
-      const [currentTemplate] = await pool.execute(
-        'SELECT template_structure FROM templates WHERE id = ?',
-        [templateId]
-      );
-
       let currentStructure : Record<string, any> = {};
-      if (currentTemplate.length > 0 && currentTemplate[0].template_structure) {
+      if (existingTemplate?.template_structure) {
         try {
-          currentStructure = JSON.parse(currentTemplate[0].template_structure);
+          currentStructure = JSON.parse(existingTemplate.template_structure);
         } catch (e) {
           console.error('Error parsing template structure:', e);
           currentStructure = {};
@@ -792,15 +789,8 @@ app.put('/api/update_template/:templateId', authenticateToken, async (req: Reque
     // Handle status and workflow approvers sanitization
     let effectiveApprovers = template_approvers;
     if (status !== undefined && ['draft', 'pending_revision', 'pending_review', 'pending_approval', 'pending_archive_approval', 'pending_archive_review', 'archive_draft', 'archive_reviewed'].includes(status)) {
-      if (effectiveApprovers === undefined) {
-        try {
-          const [currTpl] = await pool.execute('SELECT template_approvers FROM templates WHERE id = ?', [templateId]);
-          if (currTpl.length > 0 && currTpl[0].template_approvers) {
-            effectiveApprovers = currTpl[0].template_approvers;
-          }
-        } catch (fetchErr) {
-          console.error('Error fetching template_approvers for status reset:', fetchErr);
-        }
+      if (effectiveApprovers === undefined && existingTemplate?.template_approvers) {
+        effectiveApprovers = existingTemplate.template_approvers;
       }
       if (effectiveApprovers) {
         effectiveApprovers = resetWorkflowState(effectiveApprovers, status);
@@ -836,24 +826,9 @@ app.put('/api/update_template/:templateId', authenticateToken, async (req: Reque
     // Add updated_at timestamp
     updateParts.push('updated_at = CURRENT_TIMESTAMP');
 
-    // Snapshot the old name for the audit before_value (NULL when the name is not being changed).
-    let nameBeforeUpdate: string | null = null;
-    if (name !== undefined) {
-      try {
-        const [nameRows] = await pool.execute('SELECT name FROM templates WHERE id = ?', [templateId]);
-        nameBeforeUpdate = nameRows?.[0]?.name ?? null;
-      } catch (_) {}
-    }
-
-    // Snapshot the old status: a move to pending_approval is a send-for-approval,
-    // not a content edit, and must log TEMPLATE_SENT_FOR_APPROVAL.
-    let statusBeforeUpdate: string | null = null;
-    if (status !== undefined) {
-      try {
-        const [statusRows] = await pool.execute('SELECT status FROM templates WHERE id = ?', [templateId]);
-        statusBeforeUpdate = statusRows?.[0]?.status ?? null;
-      } catch (_) {}
-    }
+    // Snapshot the old name and status from existingTemplate.
+    const nameBeforeUpdate: string | null = name !== undefined ? (existingTemplate?.name ?? null) : null;
+    const statusBeforeUpdate: string | null = status !== undefined ? (existingTemplate?.status ?? null) : null;
 
     // Check if we have any fields to update
     if (updateParts.length === 0) {
@@ -885,7 +860,9 @@ app.put('/api/update_template/:templateId', authenticateToken, async (req: Reque
     }
 
     if (logAuditEvent) {
-      const [tRows] = await pool.execute('SELECT organization_id, name, version FROM templates WHERE id = ?', [templateId]);
+      const finalTemplateName = name !== undefined ? name : (existingTemplate?.name ?? null);
+      const finalTemplateVersion = version !== undefined ? (version || '1') : (existingTemplate?.version ?? null);
+      const finalOrgId = existingTemplate?.organization_id || req.user?.organization_id || 1;
       // Effective new status mirrors the UPDATE above (status || 'draft').
       const newStatusValue = status !== undefined ? String(status || 'draft') : null;
       const lowerStatusBefore = String(statusBeforeUpdate || '').toLowerCase();
@@ -894,50 +871,52 @@ app.put('/api/update_template/:templateId', authenticateToken, async (req: Reque
         && ['archive_draft', 'pending_archive_review', 'pending_archive_approval', 'archived'].includes(lowerStatusNew);
       if (entersArchiveFlow) {
         await logAuditEvent(pool, {
-          orgId: tRows[0]?.organization_id || req.user?.organization_id || 1,
+          orgId: finalOrgId,
           userId: req.user?.userId || req.user?.id,
           actionType: 'TEMPLATE_ARCHIVING',
           resourceType: 'template',
           resourceId: templateId,
           beforeStatus: statusBeforeUpdate,
           afterStatus: newStatusValue,
-          recordTitle: tRows[0]?.name ?? null,
-          recordVersion: tRows[0]?.version ?? null,
+          recordTitle: finalTemplateName,
+          recordVersion: finalTemplateVersion,
           details: {
-            name: tRows[0]?.name ?? null,
-            version: tRows[0]?.version ?? null
+            name: finalTemplateName,
+            version: finalTemplateVersion
           },
           req
         });
       } else if (newStatusValue === 'pending_approval' && lowerStatusBefore !== 'pending_approval') {
         await logAuditEvent(pool, {
-          orgId: tRows[0]?.organization_id || req.user?.organization_id || 1,
+          orgId: finalOrgId,
           userId: req.user?.userId || req.user?.id,
           actionType: 'TEMPLATE_SENT_FOR_APPROVAL',
           resourceType: 'template',
           resourceId: templateId,
           beforeStatus: statusBeforeUpdate,
           afterStatus: newStatusValue,
-          recordTitle: tRows[0]?.name ?? null,
-          recordVersion: tRows[0]?.version ?? null,
+          recordTitle: finalTemplateName,
+          recordVersion: finalTemplateVersion,
           details: {
-            name: tRows[0]?.name ?? null,
-            version: tRows[0]?.version ?? null
+            name: finalTemplateName,
+            version: finalTemplateVersion
           },
           req
         });
       } else {
         await logAuditEvent(pool, {
-          orgId: tRows[0]?.organization_id || req.user?.organization_id || 1,
+          orgId: finalOrgId,
           userId: req.user?.userId || req.user?.id,
           actionType: 'TEMPLATE_UPDATED',
           resourceType: 'template',
           resourceId: templateId,
+          recordTitle: finalTemplateName,
+          recordVersion: finalTemplateVersion,
           beforeValue: name !== undefined && nameBeforeUpdate !== name ? `Name: ${nameBeforeUpdate ?? '(empty)'}` : null,
           afterValue: name !== undefined ? `Name: ${name}` : null,
           details: {
-            name: tRows[0]?.name || name,
-            version: tRows[0]?.version || version,
+            name: finalTemplateName,
+            version: finalTemplateVersion,
             updatedFields: Object.keys(req.body).filter(k => k !== 'content' && k !== 'comments')
           },
           req

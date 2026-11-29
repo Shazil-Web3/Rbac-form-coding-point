@@ -1,19 +1,17 @@
 import apiClient from './apiClient';
+import { cachedGet } from './cachedGet';
 import type { EntityId } from '../types';
 
 export const getAllDocs = async () => {
-  const response = await apiClient.get('/api/all-docs');
-  return response.data;
+  return cachedGet('/api/all-docs');
 };
 
 export const getMyDocs = async (userId: EntityId) => {
-  const response = await apiClient.get(`/api/my-docs/${userId}`);
-  return response.data;
+  return cachedGet(`/api/my-docs/${userId}`);
 };
 
 export const getPublishedDocuments = async () => {
-  const response = await apiClient.get('/api/published-documents');
-  return response.data;
+  return cachedGet('/api/published-documents');
 };
 
 export const getTemplateUpdateNotice = async (documentId: EntityId) => {
@@ -169,15 +167,17 @@ export const setRelatedDocuments = async (documentId: EntityId, relatedDocumentI
 /** The documents that can be picked in the Related Documents drop-down (the current document is left out). */
 export const getDocumentsForRelated = async (excludeId?: EntityId | null): Promise<RelatedDocumentSummary[]> => {
   try {
-    const response = await apiClient.get('/api/documents-for-related', { params: { excludeId } });
-    if (Array.isArray(response.data)) return response.data;
+    const data = await cachedGet('/api/documents-for-related');
+    if (Array.isArray(data)) {
+      return excludeId ? data.filter((d) => String(d.document_id) !== String(excludeId)) : data;
+    }
   } catch (err) {
     console.warn('[getDocumentsForRelated] Primary endpoint notice, using all-docs fallback:', (err as Error).message);
   }
 
   try {
-    const res = await apiClient.get('/api/all-docs');
-    const all: RelatedDocumentSummary[] = Array.isArray(res.data) ? res.data : [];
+    const resData = await getAllDocs();
+    const all: RelatedDocumentSummary[] = Array.isArray(resData) ? resData : [];
     const forbidden = ['published', 'revised', 'archived', 'disabled'];
     return all.filter((d) => !forbidden.includes(d.status) && (!excludeId || String(d.document_id) !== String(excludeId)));
   } catch (fallbackErr) {

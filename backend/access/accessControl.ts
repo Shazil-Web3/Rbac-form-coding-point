@@ -60,17 +60,48 @@ async function pickPrimaryRbacName(pool: any, accessKey: any) {
 }
 
 async function getEffectiveAccess(pool: any, user: any) {
-  const { rows: userRows }: any = await pool.query(
-    `SELECT u.email, u.role, u.status, u.token_version, u.access_expires_at
-     FROM users u
-     WHERE u.id = $1`,
+  const preloaded = user?._preloadedAccessRow;
+  const userQuery = preloaded
+    ? Promise.resolve({ rows: [preloaded] })
+    : pool.query(
+        `SELECT u.email, u.role, u.status, u.token_version, u.access_expires_at
+         FROM users u
+         WHERE u.id = $1`,
+        [user.id]
+      );
+  const activeGrantsQuery = pool.query(
+    `SELECT r.role_key, r.name, p.permission_key, ur.expires_at
+     FROM user_roles ur
+     JOIN roles r ON r.id = ur.role_id
+     LEFT JOIN role_permissions rp ON rp.role_id = r.id
+     LEFT JOIN permissions p ON p.id = rp.permission_id
+     WHERE ur.user_id = $1
+       AND (ur.expires_at IS NULL OR ur.expires_at > NOW())`,
     [user.id]
   );
+  const expiredTempQuery = pool.query(
+    `SELECT COUNT(*) AS n
+     FROM user_roles ur
+     JOIN roles r ON r.id = ur.role_id
+     WHERE ur.user_id = $1
+       AND r.role_key = 'temporary_view'
+       AND ur.expires_at IS NOT NULL
+       AND ur.expires_at <= NOW()`,
+    [user.id]
+  );
+
+  const [{ rows: userRows }, { rows: activeGrants }, { rows: [expiredTemp] }]: any = await Promise.all([
+    userQuery,
+    activeGrantsQuery,
+    expiredTempQuery
+  ]);
+
   const accessRow = userRows[0];
   if (!accessRow) {
     return {
       accessLevel: null,
-      permissions: [],
+      permissions: [] as string[],
+      roleKeys: [] as string[],
       isSuperAdmin: false,
       expired: false,
       inactive: true,
@@ -89,28 +120,7 @@ async function getEffectiveAccess(pool: any, user: any) {
   // Viewer actor would get every permission (Add buttons, other people's drafts...).
   const configuredSuperAdmin = !user.ignoreAccessLevelAssignment && isConfiguredSuperAdmin(accessRow.email || user.email);
 
-  const { rows: activeGrants }: any = await pool.query(
-    `SELECT r.role_key, r.name, p.permission_key, ur.expires_at
-     FROM user_roles ur
-     JOIN roles r ON r.id = ur.role_id
-     LEFT JOIN role_permissions rp ON rp.role_id = r.id
-     LEFT JOIN permissions p ON p.id = rp.permission_id
-     WHERE ur.user_id = $1
-       AND (ur.expires_at IS NULL OR ur.expires_at > NOW())`,
-    [user.id]
-  );
   const activeRoleKeys: string[] = [...new Set<string>(activeGrants.map((row: any) => row.role_key))];
-
-  const { rows: [expiredTemp] }: any = await pool.query(
-    `SELECT COUNT(*) AS n
-     FROM user_roles ur
-     JOIN roles r ON r.id = ur.role_id
-     WHERE ur.user_id = $1
-       AND r.role_key = 'temporary_view'
-       AND ur.expires_at IS NOT NULL
-       AND ur.expires_at <= NOW()`,
-    [user.id]
-  );
 
   const fallbackKey = (DEFAULT_ROLE_KEY_BY_ROLE as Record<string, string>)[String(legacyRole || '').toLowerCase()] || null;
   let accessKey = fallbackKey;
@@ -130,7 +140,8 @@ async function getEffectiveAccess(pool: any, user: any) {
   if (!accessKey && !isSuperAdmin) {
     return {
       accessLevel: null,
-      permissions: [],
+      permissions: [] as string[],
+      roleKeys: activeRoleKeys,
       isSuperAdmin: false,
       expired: false,
       inactive: accessRow.status !== 'active',
@@ -144,6 +155,7 @@ async function getEffectiveAccess(pool: any, user: any) {
     return {
       accessLevel: { key: 'super_admin', name: 'Super Admin' },
       permissions: PERMISSION_CATALOG.map(permission => permission.key),
+      roleKeys: activeRoleKeys,
       isSuperAdmin: true,
       expired: false,
       inactive: accessRow.status !== 'active',
@@ -170,12 +182,14 @@ async function getEffectiveAccess(pool: any, user: any) {
     (accessKey === 'temporary_view' && !effectiveExpiresAt)
   ) || (Number(expiredTemp?.n) > 0 && activeGrants.every((row: any) => !row.permission_key));
 
-  const roleName = await pickPrimaryRbacName(pool, accessKey);
+  const matchedGrantName = activeGrants.find((row: any) => row.role_key === accessKey)?.name;
+  const roleName = matchedGrantName || (await pickPrimaryRbacName(pool, accessKey));
 
   if (expired) {
     return {
       accessLevel: { key: accessKey, name: roleName },
-      permissions: [],
+      permissions: [] as string[],
+      roleKeys: activeRoleKeys,
       isSuperAdmin: false,
       expired: true,
       inactive: accessRow.status !== 'active',
@@ -206,6 +220,7 @@ async function getEffectiveAccess(pool: any, user: any) {
   return {
     accessLevel: { key: accessKey, name: roleName },
     permissions: permissionKeys,
+    roleKeys: activeRoleKeys,
     isSuperAdmin: false,
     expired: false,
     inactive: accessRow.status !== 'active',
@@ -474,6 +489,8 @@ function isOrganizationMismatch(req: any, user: any) {
 // calls clearEffectiveAccessCache(); the short lifetime also bounds how stale a change made elsewhere can be.
 const EFFECTIVE_ACCESS_CACHE_MS = 10_000;
 const effectiveAccessCache = new Map<string, { expiresAt: number; value: Awaited<ReturnType<typeof getEffectiveAccess>> }>();
+const inFlightEffectiveAccess = new Map<string, Promise<Awaited<ReturnType<typeof getEffectiveAccess>>>>();
+let effectiveAccessCacheGeneration = 0;
 
 async function getEffectiveAccessCached(pool: any, user: any) {
   const cacheKey = `${user.id}|${user.role}|${Boolean(user.ignoreAccessLevelAssignment)}`;
@@ -486,15 +503,33 @@ async function getEffectiveAccessCached(pool: any, user: any) {
     const cachedExpiry = hit.value.expiresAt ? new Date(hit.value.expiresAt).getTime() : NaN;
     if (!Number.isFinite(cachedExpiry)) return hit.value;
   }
-  const value = await getEffectiveAccess(pool, user);
-  const freshExpiry = value.expiresAt ? new Date(value.expiresAt).getTime() : NaN;
-  if (Number.isFinite(freshExpiry)) return value; // never cache an expiring grant
-  effectiveAccessCache.set(cacheKey, { expiresAt: Date.now() + EFFECTIVE_ACCESS_CACHE_MS, value });
-  return value;
+
+  const inFlight = inFlightEffectiveAccess.get(cacheKey);
+  if (inFlight) return inFlight;
+
+  const generationAtStart = effectiveAccessCacheGeneration;
+  const promise = getEffectiveAccess(pool, user)
+    .then((value) => {
+      const freshExpiry = value.expiresAt ? new Date(value.expiresAt).getTime() : NaN;
+      if (!Number.isFinite(freshExpiry) && generationAtStart === effectiveAccessCacheGeneration) {
+        effectiveAccessCache.set(cacheKey, { expiresAt: Date.now() + EFFECTIVE_ACCESS_CACHE_MS, value });
+      }
+      return value;
+    })
+    .finally(() => {
+      if (inFlightEffectiveAccess.get(cacheKey) === promise) {
+        inFlightEffectiveAccess.delete(cacheKey);
+      }
+    });
+
+  inFlightEffectiveAccess.set(cacheKey, promise);
+  return promise;
 }
 
 function clearEffectiveAccessCache() {
+  effectiveAccessCacheGeneration += 1;
   effectiveAccessCache.clear();
+  inFlightEffectiveAccess.clear();
 }
 
 export {

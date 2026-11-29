@@ -1,9 +1,9 @@
 import apiClient from './apiClient';
+import { cachedGet } from './cachedGet';
 import type { EntityId } from '../types';
 
 export const listTemplates = async (userId: EntityId) => {
-  const response = await apiClient.get(`/api/templates/${userId}`);
-  return response.data;
+  return cachedGet(`/api/templates/${userId}`);
 };
 
 export const getTemplate = async (templateId: EntityId) => {
@@ -88,8 +88,7 @@ export const removeTemplate = async (templateId: EntityId) => {
 
 // Categories
 export const listCategories = async (orgId: EntityId) => {
-  const response = await apiClient.get(`/api/template_categories/${orgId}`);
-  return response.data;
+  return cachedGet(`/api/template_categories/${orgId}`);
 };
 
 export const createCategory = async (orgId: EntityId, categoryData: object) => {

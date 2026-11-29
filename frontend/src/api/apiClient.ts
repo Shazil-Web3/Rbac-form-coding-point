@@ -176,7 +176,23 @@ const createAuthResponseInterceptor = (executor: AxiosInstance | AxiosStatic) =>
   };
 };
 
-apiClient.interceptors.response.use((response) => response, createAuthResponseInterceptor(apiClient));
-axios.interceptors.response.use((response) => response, createAuthResponseInterceptor(axios));
+const notifyMutationIfNeeded = (response: any) => {
+  const method = String(response?.config?.method || 'get').toLowerCase();
+  const url = String(response?.config?.url || '');
+  if (
+    method !== 'get' &&
+    method !== 'head' &&
+    method !== 'options' &&
+    !/\/api\/(references\/check-obsolete|references\/check-inbound|audit-events)/.test(url) &&
+    !/\/(query|count|aggregate)\/?$/.test(url) &&
+    typeof window !== 'undefined'
+  ) {
+    window.dispatchEvent(new CustomEvent('api_mutation', { detail: { url, method } }));
+  }
+  return response;
+};
+
+apiClient.interceptors.response.use(notifyMutationIfNeeded, createAuthResponseInterceptor(apiClient));
+axios.interceptors.response.use(notifyMutationIfNeeded, createAuthResponseInterceptor(axios));
 
 export default apiClient;

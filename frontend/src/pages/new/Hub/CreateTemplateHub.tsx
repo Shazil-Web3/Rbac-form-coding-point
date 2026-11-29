@@ -1,10 +1,11 @@
 import React, { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../../../utils/authService';
-import apiClient from '../../../api/apiClient';
+import { cachedGet } from '../../../api/cachedGet';
+import { listDepartments, listOrgMembers } from '../../../api/users';
+import { listCategories, listTemplates } from '../../../api/templates';
 import MainLayout from '../../../components/new/tailwind/MainLayout';
 import CreateTemplateContainer from '../../../components/Home/components/Dashboard/Templates/CreateTemplate/CreateTemplateContainer';
-import { Spin } from 'antd';
 import type { AccountDepartment, AccountUser } from '../../../components/Home/homeTypes';
 import type { TemplateCategory, TemplateListRow } from '../../../components/Home/components/Dashboard/Templates/templateTypes';
 
@@ -16,7 +17,6 @@ export default function CreateTemplateHub() {
   const [categories, setCategories] = useState<TemplateCategory[]>([]);
   const [departments, setDepartments] = useState<AccountDepartment[]>([]);
   const [templates, setTemplates] = useState<TemplateListRow[]>([]);
-  const [loading, setLoading] = useState(true);
 
   useEffect(() => {
     let isMounted = true;
@@ -26,37 +26,33 @@ export default function CreateTemplateHub() {
       if (!userId || !orgId) return;
 
       try {
-        setLoading(true);
-
         const [usersRes, catRes, deptRes, tempRes] = await Promise.allSettled([
-          apiClient.get('/api/users').catch(() => apiClient.get(`/api/org_members/${userId}`)),
-          apiClient.get(`/api/template_categories/${orgId}`),
-          apiClient.get(`/api/departments/${orgId}`),
-          apiClient.get(`/api/templates/${userId}`)
+          cachedGet('/api/users').catch(() => listOrgMembers(userId)),
+          listCategories(orgId),
+          listDepartments(orgId),
+          listTemplates(userId)
         ]);
 
         if (!isMounted) return;
 
         if (usersRes.status === 'fulfilled') {
-          const raw = usersRes.value?.data;
+          const raw = usersRes.value;
           setUsers(Array.isArray(raw) ? raw : raw?.data || []);
         }
         if (catRes.status === 'fulfilled') {
-          const raw = catRes.value?.data;
+          const raw = catRes.value;
           setCategories(Array.isArray(raw) ? raw : raw?.data || []);
         }
         if (deptRes.status === 'fulfilled') {
-          const raw = deptRes.value?.data;
+          const raw = deptRes.value;
           setDepartments(Array.isArray(raw) ? raw : raw?.data || []);
         }
         if (tempRes.status === 'fulfilled') {
-          const raw = tempRes.value?.data;
+          const raw = tempRes.value;
           setTemplates(Array.isArray(raw) ? raw : raw?.data || []);
         }
       } catch (err) {
         console.error('Error loading template creation dependencies:', err);
-      } finally {
-        if (isMounted) setLoading(false);
       }
     };
 
@@ -66,22 +62,15 @@ export default function CreateTemplateHub() {
 
   return (
     <MainLayout fullWidth={true}>
-      {loading ? (
-        <div className="flex flex-col items-center justify-center min-h-[400px] gap-3">
-          <Spin size="large" />
-          <span className="text-sm font-medium text-slate-500">Loading template editor...</span>
-        </div>
-      ) : (
-        <CreateTemplateContainer
-          user={user}
-          users={users}
-          categories={categories}
-          departments={departments}
-          templates={templates}
-          onSuccess={() => navigate('/dashboard')}
-          onCancel={() => navigate('/dashboard')}
-        />
-      )}
+      <CreateTemplateContainer
+        user={user}
+        users={users}
+        categories={categories}
+        departments={departments}
+        templates={templates}
+        onSuccess={() => navigate('/dashboard')}
+        onCancel={() => navigate('/dashboard')}
+      />
     </MainLayout>
   );
 }

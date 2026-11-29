@@ -1,4 +1,5 @@
 import apiClient from './apiClient';
+import { cachedGet } from './cachedGet';
 import type { CurrentUserResponse } from '../types';
 import type { EntityId } from '../types';
 
@@ -8,8 +9,7 @@ export const getMe = async () => {
 };
 
 export const listOrgMembers = async (userId: EntityId) => {
-  const response = await apiClient.get(`/api/org_members/${userId}`);
-  return response.data;
+  return cachedGet(`/api/org_members/${userId}`);
 };
 
 export const addOrgMember = async (orgId: EntityId, memberData: object) => {
@@ -69,13 +69,11 @@ export const editDepartment = async (deptId: EntityId, departmentData: object) =
 };
 
 export const listDepartments = async (orgId: EntityId) => {
-  const response = await apiClient.get(`/api/departments/${orgId}`);
-  return response.data;
+  return cachedGet(`/api/departments/${orgId}`);
 };
 
 export const listSites = async (orgId: EntityId) => {
-  const response = await apiClient.get(`/api/sites/${orgId}`);
-  return response.data;
+  return cachedGet(`/api/sites/${orgId}`);
 };
 
 export const addSite = async (orgId: EntityId, siteData: object) => {

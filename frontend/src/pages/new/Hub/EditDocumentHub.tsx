@@ -11,7 +11,9 @@ import { useObsoleteReferences } from '../../../components/documentReview/hooks/
 import InboundReferencesModal from '../../../components/documentReview/modals/InboundReferencesModal';
 import { checkInboundReferences } from '../../../api/references';
 import { toastAlert, successAlert, confirmAlert } from '../../../utils/alerts';
-import { getTemplate } from '../../../api/templates';
+import { getTemplate, listCategories, listTemplates } from '../../../api/templates';
+import { cachedGet } from '../../../api/cachedGet';
+import { listDepartments, listOrgMembers } from '../../../api/users';
 import { Spin } from 'antd';
 import type { DashboardItem, HubOption } from './hubTypes';
 import { isInvolvedInHubItem } from './utils/dashboardUtils';
@@ -146,37 +148,41 @@ export default function EditDocumentHub() {
 
     try {
       setLoading(true);
-      const [docRes, usersRes, catRes, deptRes, tempRes] = await Promise.allSettled([
-        apiClient.get(`/api/get_document/${docId}`),
-        apiClient.get('/api/users').catch(() => apiClient.get(`/api/org_members/${userId}`)),
-        apiClient.get(`/api/template_categories/${orgId}`),
-        apiClient.get(`/api/departments/${orgId}`),
-        apiClient.get(`/api/templates/${userId}`)
-      ]);
+      const docPromise = apiClient
+        .get(`/api/get_document/${docId}`)
+        .then((res) => {
+          if (res?.data) {
+            const raw = res.data;
+            setDocument(raw?.document || raw);
+          }
+        })
+        .catch((err) => {
+          console.error('Error loading document:', err);
+        })
+        .finally(() => {
+          setLoading(false);
+        });
 
-      if (docRes.status === 'fulfilled' && docRes.value?.data) {
-        const raw = docRes.value.data;
-        setDocument(raw?.document || raw);
-      }
-      if (usersRes.status === 'fulfilled') {
-        const raw = usersRes.value?.data;
-        setUsers(Array.isArray(raw) ? raw : raw?.data || []);
-      }
-      if (catRes.status === 'fulfilled') {
-        const raw = catRes.value?.data;
-        setCategories(Array.isArray(raw) ? raw : raw?.data || []);
-      }
-      if (deptRes.status === 'fulfilled') {
-        const raw = deptRes.value?.data;
-        setDepartments(Array.isArray(raw) ? raw : raw?.data || []);
-      }
-      if (tempRes.status === 'fulfilled') {
-        const raw = tempRes.value?.data;
-        setTemplates(Array.isArray(raw) ? raw : raw?.data || []);
-      }
+      const usersPromise = cachedGet('/api/users')
+        .catch(() => listOrgMembers(userId))
+        .then((raw) => setUsers(Array.isArray(raw) ? raw : raw?.data || []))
+        .catch(() => {});
+
+      const catPromise = listCategories(orgId)
+        .then((raw) => setCategories(Array.isArray(raw) ? raw : raw?.data || []))
+        .catch(() => {});
+
+      const deptPromise = listDepartments(orgId)
+        .then((raw) => setDepartments(Array.isArray(raw) ? raw : raw?.data || []))
+        .catch(() => {});
+
+      const tempPromise = listTemplates(userId)
+        .then((raw) => setTemplates(Array.isArray(raw) ? raw : raw?.data || []))
+        .catch(() => {});
+
+      await Promise.allSettled([docPromise, usersPromise, catPromise, deptPromise, tempPromise]);
     } catch (err) {
       console.error('Error loading document dependencies:', err);
-    } finally {
       setLoading(false);
     }
   };

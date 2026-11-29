@@ -13,6 +13,7 @@ import { getAllDocs, updateStatusSimple, reviewDocument, approveDocument, reject
 import { listTemplates, updateTemplateStatus, removeTemplate, listCategories, reviewTemplate, approveTemplate, rejectTemplate, togglePinTemplate, updateTemplateProgress } from '../../api/templates';
 
 import apiClient from '../../api/apiClient';
+import { cachedGet } from '../../api/cachedGet';
 import { listDepartments } from '../../api/users';
 import type { AuthUser, EntityId, Serialized, WorkflowPerson } from '../../types';
 import type { DashboardItem, DashboardTab, DashboardType } from '../../pages/new/Hub/hubTypes';
@@ -244,7 +245,8 @@ export default function useDashboardState(
         listDepartments(orgId),
         // Everybody who may view users gets the full list. A reviewer (no "view users") gets the short list of people
         // they can hand a review to (their own department), which is all the "Assign" popup needs.
-        apiClient.get('/api/users')
+        cachedGet('/api/users')
+          .then((data) => ({ data }))
           .catch(() => apiClient.get('/api/reassign-candidates'))
           .catch(() => apiClient.get(`/api/org_members/${userId}`))
       ]);

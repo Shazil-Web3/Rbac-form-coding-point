@@ -32,14 +32,19 @@ export function registerRelatedDocumentsRoutes({
   // titles/departments/statuses of documents they have access to (Auditor: only the
   // bound published document; Consultant: only the bound in-review document).
   // Returns null when the user holds no scoped role (no filtering).
-  async function getScopedVisibleDocIds(userId: any): Promise<Set<string> | null> {
-    const { rows: grants }: any = await pool.raw.query(
-      `SELECT DISTINCT r.role_key FROM user_roles ur
-       JOIN roles r ON r.id = ur.role_id
-       WHERE ur.user_id = $1 AND (ur.expires_at IS NULL OR ur.expires_at > NOW())`,
-      [userId]
-    );
-    const keys: string[] = grants.map((row: any) => row.role_key);
+  async function getScopedVisibleDocIds(userId: any, authUser?: Request["user"]): Promise<Set<string> | null> {
+    let keys: string[];
+    if (authUser?.activeRoleKeys && String(authUser.id) === String(userId)) {
+      keys = authUser.activeRoleKeys;
+    } else {
+      const { rows: grants }: any = await pool.raw.query(
+        `SELECT DISTINCT r.role_key FROM user_roles ur
+         JOIN roles r ON r.id = ur.role_id
+         WHERE ur.user_id = $1 AND (ur.expires_at IS NULL OR ur.expires_at > NOW())`,
+        [userId]
+      );
+      keys = grants.map((row: any) => row.role_key);
+    }
     if (!keys.includes('temporary_view') && !keys.includes('consultant')) return null;
     const { rows: [binding] }: any = await pool.raw.query(
       'SELECT organization_id, temp_view_document_id, temp_view_expires_at, consultant_document_id FROM users WHERE id = $1',
@@ -230,14 +235,19 @@ export function registerRelatedDocumentsRoutes({
   // Scoped roles never get the org-wide candidate list: the Auditor sees only the
   // bound published document and the Consultant only the bound in-review document
   // (each only when per-document access also allows it).
-  async function getScopedRelatedDocs(userId: any, orgId: any): Promise<any[] | null> {
-    const { rows: grants }: any = await pool.raw.query(
-      `SELECT DISTINCT r.role_key FROM user_roles ur
-       JOIN roles r ON r.id = ur.role_id
-       WHERE ur.user_id = $1 AND (ur.expires_at IS NULL OR ur.expires_at > NOW())`,
-      [userId]
-    );
-    const keys: string[] = grants.map((row: any) => row.role_key);
+  async function getScopedRelatedDocs(userId: any, orgId: any, authUser?: Request["user"]): Promise<any[] | null> {
+    let keys: string[];
+    if (authUser?.activeRoleKeys && String(authUser.id) === String(userId)) {
+      keys = authUser.activeRoleKeys;
+    } else {
+      const { rows: grants }: any = await pool.raw.query(
+        `SELECT DISTINCT r.role_key FROM user_roles ur
+         JOIN roles r ON r.id = ur.role_id
+         WHERE ur.user_id = $1 AND (ur.expires_at IS NULL OR ur.expires_at > NOW())`,
+        [userId]
+      );
+      keys = grants.map((row: any) => row.role_key);
+    }
     if (!keys.includes('temporary_view') && !keys.includes('consultant')) return null;
     const { rows: [binding] }: any = await pool.raw.query(
       'SELECT organization_id, temp_view_document_id, temp_view_expires_at, consultant_document_id FROM users WHERE id = $1',
@@ -276,7 +286,7 @@ export function registerRelatedDocumentsRoutes({
       const orgId = req.user?.organization_id || req.user?.orgId;
       const { excludeId } = req.query;
 
-      const scoped = await getScopedRelatedDocs(userId, orgId);
+      const scoped = await getScopedRelatedDocs(userId, orgId, req.user);
       if (scoped) {
         return res.json(scoped.filter((doc: any) => !(excludeId && String(doc.document_id) === String(excludeId))));
       }

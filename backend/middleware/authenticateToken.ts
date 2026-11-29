@@ -30,8 +30,8 @@ export const authenticateToken = async (req: Request, res: Response, next: NextF
     }
 
     // Server-side account state and token_version enforcement
-    const [users] = await databasePool.execute<Pick<UserRow, "id" | "email" | "organization_id" | "role" | "status" | "token_version">[]>(
-      "SELECT id, email, organization_id, role, status, token_version FROM users WHERE id = ?",
+    const [users] = await databasePool.execute<(Pick<UserRow, "id" | "email" | "organization_id" | "role" | "status" | "token_version"> & { access_expires_at?: Date | null })[]>(
+      "SELECT id, email, organization_id, role, status, token_version, access_expires_at FROM users WHERE id = ?",
       [targetUserId]
     );
 
@@ -66,10 +66,13 @@ export const authenticateToken = async (req: Request, res: Response, next: NextF
     }
 
     // RBAC: load this user's roles and permissions. In development a mocked role ignores the stored RBAC assignment.
+    const hasDevMockHeaders = process.env.NODE_ENV !== "production" &&
+      Boolean(req.headers["x-mock-role"] || req.headers["x-mock-user-id"] || req.headers["x-mock-email"]);
     const access = await getEffectiveAccessCached(databasePool.raw, {
       ...user,
       role: effectiveRole,
       ignoreAccessLevelAssignment: process.env.NODE_ENV !== "production" && Boolean(req.headers["x-mock-role"]),
+      _preloadedAccessRow: user,
     });
     if (access.expired) {
       return res.status(403).json({
@@ -91,6 +94,7 @@ export const authenticateToken = async (req: Request, res: Response, next: NextF
       permissions: access.permissions,
       accessExpiresAt: access.expiresAt,
       isSuperAdmin: access.isSuperAdmin,
+      ...(!hasDevMockHeaders && Array.isArray(access.roleKeys) ? { activeRoleKeys: access.roleKeys } : {}),
     };
 
     if (isOrganizationMismatch(req, authenticatedUser)) {

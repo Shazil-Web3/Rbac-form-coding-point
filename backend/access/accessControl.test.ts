@@ -3,7 +3,9 @@ import assert from "node:assert/strict";
 import {
   canAccess,
   classifyRequest,
+  clearEffectiveAccessCache,
   getEffectiveAccess,
+  getEffectiveAccessCached,
   getEffectiveRole,
   isOrganizationMismatch
 } from "./accessControl";
@@ -201,4 +203,33 @@ test('a reviewer with "Re-assign Own Tasks" can replace herself but not somebody
   const others = classifyRequest({ method: 'PUT', path: '/api/documents/D1/reassign', body: { currentUserId: 8 } } as any, { id: 7 });
   assert.equal(canAccess(reviewerPermissions, own.feature, own.action), true);
   assert.equal(canAccess(reviewerPermissions, others.feature, others.action), false);
+});
+
+test('getEffectiveAccessCached deduplicates concurrent lookups for the same user', async () => {
+  clearEffectiveAccessCache();
+  let queryCount = 0;
+  const pool = {
+    async query(query: string) {
+      queryCount += 1;
+      await new Promise((resolve) => setTimeout(resolve, 15));
+      if (query.includes('COUNT(*)')) return { rows: [{ n: 0 }] };
+      if (query.includes('FROM users u')) {
+        return { rows: [{ email: 'dedup@example.com', role: 'author', status: 'active', token_version: 1, access_expires_at: null }] };
+      }
+      if (query.includes('user_roles ur')) {
+        return { rows: [{ role_key: 'author', name: 'Author', permission_key: 'documents.create', expires_at: null }] };
+      }
+      return { rows: [] };
+    }
+  };
+
+  const results = await Promise.all(
+    Array.from({ length: 5 }, () => getEffectiveAccessCached(pool, { id: 99, email: 'dedup@example.com', role: 'author' }))
+  );
+
+  assert.equal(results.length, 5);
+  assert.ok(results.every((r) => r.permissions.includes('documents.create')));
+  // Only one access lookup wave (users + activeGrants + expiredTemp = 3 queries) instead of 5x3=15.
+  assert.equal(queryCount, 3);
+  clearEffectiveAccessCache();
 });

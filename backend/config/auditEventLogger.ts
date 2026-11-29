@@ -228,49 +228,6 @@ export async function logAuditEvent(dbOrConnection: DatabaseExecutor, {
       }
     }
 
-    // Auto-enrich user email and name from database if still missing and userId is available
-    if (userId && (!userEmail || !userName)) {
-      try {
-        const [uRows] = await dbOrConnection.execute<Pick<UserRow, 'email' | 'first_name' | 'last_name'>[]>(
-          'SELECT email, first_name, last_name FROM users WHERE id = ? LIMIT 1',
-          [userId]
-        );
-        if (uRows && uRows.length > 0) {
-          if (!userEmail) userEmail = uRows[0].email;
-          if (!userName) userName = `${uRows[0].first_name || ''} ${uRows[0].last_name || ''}`.trim() || null;
-        }
-      } catch (_) {
-        // Non-blocking fallback
-      }
-    }
-
-    // The user's role at the time of the action (kept on the row, so a later role change does not rewrite history).
-    let userRole: string | null = null;
-    let actorEmpId: string | null = null;
-    if (userId) {
-      try {
-        const [roleRows] = await dbOrConnection.execute<{ name: string }[]>(
-          `SELECT r.name FROM user_roles ur JOIN roles r ON r.id = ur.role_id
-            WHERE ur.user_id = ? AND (ur.expires_at IS NULL OR ur.expires_at > NOW())
-            ORDER BY r.is_system DESC, r.name LIMIT 1`,
-          [userId]
-        );
-        userRole = roleRows?.[0]?.name || null;
-      } catch (_) {
-        // Non-blocking: the row is still written without a role
-      }
-      // Employee ID frozen at action time (a later change must not rewrite history).
-      try {
-        const [empRows] = await dbOrConnection.execute<{ employee_number: string | null }[]>(
-          'SELECT employee_number FROM users WHERE id = ? LIMIT 1',
-          [userId]
-        );
-        actorEmpId = empRows?.[0]?.employee_number || null;
-      } catch (_) {
-        // Non-blocking
-      }
-    }
-
     // Ensure resourceId and documentId are aligned
     let finalDocId: string | number | null | undefined = documentId;
     let finalResourceId: string | number | null | undefined = resourceId;
@@ -292,11 +249,46 @@ export async function logAuditEvent(dbOrConnection: DatabaseExecutor, {
       finalRecordId = finalResourceId ? String(finalResourceId) : finalDocId ? String(finalDocId) : null;
     }
 
-    // Record snapshots frozen at action time: use caller values, else read CURRENT
-    // title/version (== action-time value, since this runs inside/just after the action).
     let finalRecordTitle: string | null = recordTitle != null ? String(recordTitle) : null;
     let finalRecordVersion: string | null = recordVersion != null ? String(recordVersion) : null;
-    if (finalRecordId && finalRecordType && (finalRecordTitle == null || finalRecordVersion == null)) {
+
+    let userRole: string | null = null;
+    let actorEmpId: string | null = null;
+
+    const fetchUserSnapshot = async () => {
+      if (!userId) return;
+      try {
+        const [uRows] = await dbOrConnection.execute<(Pick<UserRow, 'email' | 'first_name' | 'last_name'> & { employee_number: string | null })[]>(
+          'SELECT email, first_name, last_name, employee_number FROM users WHERE id = ? LIMIT 1',
+          [userId]
+        );
+        if (uRows && uRows.length > 0) {
+          if (!userEmail) userEmail = uRows[0].email;
+          if (!userName) userName = `${uRows[0].first_name || ''} ${uRows[0].last_name || ''}`.trim() || null;
+          actorEmpId = uRows[0].employee_number || null;
+        }
+      } catch (_) {
+        // Non-blocking fallback
+      }
+    };
+
+    const fetchUserRole = async () => {
+      if (!userId) return;
+      try {
+        const [roleRows] = await dbOrConnection.execute<{ name: string }[]>(
+          `SELECT r.name FROM user_roles ur JOIN roles r ON r.id = ur.role_id
+            WHERE ur.user_id = ? AND (ur.expires_at IS NULL OR ur.expires_at > NOW())
+            ORDER BY r.is_system DESC, r.name LIMIT 1`,
+          [userId]
+        );
+        userRole = roleRows?.[0]?.name || null;
+      } catch (_) {
+        // Non-blocking: the row is still written without a role
+      }
+    };
+
+    const fetchRecordSnapshot = async () => {
+      if (!(finalRecordId && finalRecordType && (finalRecordTitle == null || finalRecordVersion == null))) return;
       try {
         if (finalRecordType === 'Document') {
           const [dRows] = await dbOrConnection.execute<{ title: string; version: number | string | null }[]>(
@@ -320,18 +312,35 @@ export async function logAuditEvent(dbOrConnection: DatabaseExecutor, {
       } catch (_) {
         // Non-blocking: the row is still written without record snapshots
       }
+    };
+
+    const fetchPrevHash = async () => {
+      const [prevRows] = await dbOrConnection.execute<{ current_hash: string | null }[]>(
+        'SELECT current_hash FROM audittrail ORDER BY id DESC LIMIT 1',
+        []
+      );
+      return prevRows?.[0]?.current_hash || 'GENESIS';
+    };
+
+    const canRunParallel = 'raw' in dbOrConnection && Boolean((dbOrConnection as { raw?: unknown }).raw);
+    let prevHash: string;
+    if (canRunParallel) {
+      const [, , , hash] = await Promise.all([
+        fetchUserSnapshot(),
+        fetchUserRole(),
+        fetchRecordSnapshot(),
+        fetchPrevHash()
+      ]);
+      prevHash = hash;
+    } else {
+      await fetchUserSnapshot();
+      await fetchUserRole();
+      await fetchRecordSnapshot();
+      prevHash = await fetchPrevHash();
     }
 
     const safeDetailsJson = serializeAuditDetails(details);
     const normalizedAction = String(actionType).toUpperCase();
-
-    // Hash-chain: the new row links to the previous row's current_hash.
-    // A failure here throws and fails the whole operation (never a hash-less row).
-    const [prevRows] = await dbOrConnection.execute<{ current_hash: string | null }[]>(
-      'SELECT current_hash FROM audittrail ORDER BY id DESC LIMIT 1',
-      []
-    );
-    const prevHash: string = prevRows?.[0]?.current_hash || 'GENESIS';
 
     // UTC, minute precision, no seconds — the same instant stored in timestamp_utc.
     const timestampMinute = auditTimestampUtcMinute();

@@ -2,6 +2,9 @@ import React, { useState, useEffect } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useAuth } from '../../../utils/authService';
 import apiClient from '../../../api/apiClient';
+import { cachedGet } from '../../../api/cachedGet';
+import { listDepartments, listOrgMembers } from '../../../api/users';
+import { listTemplates } from '../../../api/templates';
 import MainLayout from '../../../components/new/tailwind/MainLayout';
 import CreateDocument from '../../../components/Home/components/Dashboard/Documents/CreateDocument';
 import { Spin } from 'antd';
@@ -10,7 +13,6 @@ import ObsoleteReferenceWarningBar from '../../../components/documentReview/comp
 import { useObsoleteReferences } from '../../../components/documentReview/hooks/useObsoleteReferences';
 import type { DashboardItem } from './hubTypes';
 import type { AccountDepartment, AccountUser } from '../../../components/Home/homeTypes';
-import type { AxiosResponse } from 'axios';
 
 export default function CreateDocumentHub() {
   const { user } = useAuth();
@@ -19,13 +21,14 @@ export default function CreateDocumentHub() {
   const templateIdFromUrl = searchParams.get('templateId');
   // "Use Document": start the new document from an existing document
   const documentIdFromUrl = searchParams.get('documentId') || searchParams.get('docId');
+  const needsInitialItem = Boolean(templateIdFromUrl || documentIdFromUrl);
 
   const [users, setUsers] = useState<AccountUser[]>([]);
   const [departments, setDepartments] = useState<AccountDepartment[]>([]);
   const [templates, setTemplates] = useState<DashboardItem[]>([]);
   const [selectedTemplate, setSelectedTemplate] = useState<DashboardItem | null>(null);
   const [selectedDocument, setSelectedDocument] = useState<DashboardItem | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(needsInitialItem);
 
   const { obsoleteDocs } = useObsoleteReferences({
     sourceType: documentIdFromUrl ? 'document' : 'template',
@@ -41,81 +44,79 @@ export default function CreateDocumentHub() {
       const orgId = user?.organization_id || user?.orgId || user?.org_id;
       if (!userId || !orgId) return;
 
-      try {
+      if (needsInitialItem) {
         setLoading(true);
+      }
 
-        const requests: Promise<AxiosResponse | null>[] = [
-          apiClient.get('/api/users').catch(() => apiClient.get(`/api/org_members/${userId}`)),
-          apiClient.get(`/api/departments/${orgId}`),
-          apiClient.get(`/api/templates/${userId}`)
-        ];
+      const usersPromise = cachedGet('/api/users')
+        .catch(() => listOrgMembers(userId))
+        .then((raw) => {
+          if (!isMounted) return;
+          setUsers(Array.isArray(raw) ? raw : raw?.data || []);
+        })
+        .catch(() => {});
 
-        if (templateIdFromUrl) {
-          requests.push(apiClient.get(`/api/get_template/${templateIdFromUrl}`).catch(() => null));
-        } else if (documentIdFromUrl) {
-          requests.push(apiClient.get(`/api/get_document/${documentIdFromUrl}`).catch(() => null));
-        }
+      const deptPromise = listDepartments(orgId)
+        .then((raw) => {
+          if (!isMounted) return;
+          setDepartments(Array.isArray(raw) ? raw : raw?.data || []);
+        })
+        .catch(() => {});
 
-        const results = await Promise.allSettled(requests);
+      const templatesPromise = listTemplates(userId)
+        .then((raw) => {
+          const loaded = Array.isArray(raw) ? raw : raw?.data || [];
+          if (isMounted) setTemplates(loaded);
+          return loaded as DashboardItem[];
+        })
+        .catch(() => [] as DashboardItem[]);
 
-        if (!isMounted) return;
-
-        const [usersRes, deptRes, tempRes, singleItemRes] = results;
-
-        let loadedUsers: AccountUser[] = [];
-        let loadedDepts: AccountDepartment[] = [];
-        let loadedTemplates: DashboardItem[] = [];
-
-        if (usersRes?.status === 'fulfilled') {
-          const raw = usersRes.value?.data;
-          loadedUsers = Array.isArray(raw) ? raw : raw?.data || [];
-          setUsers(loadedUsers);
-        }
-        if (deptRes?.status === 'fulfilled') {
-          const raw = deptRes.value?.data;
-          loadedDepts = Array.isArray(raw) ? raw : raw?.data || [];
-          setDepartments(loadedDepts);
-        }
-        if (tempRes?.status === 'fulfilled') {
-          const raw = tempRes.value?.data;
-          loadedTemplates = Array.isArray(raw) ? raw : raw?.data || [];
-          setTemplates(loadedTemplates);
-        }
-
-        // Resolve selected template if URL had templateId
-        if (templateIdFromUrl) {
+      if (templateIdFromUrl) {
+        try {
+          const res = await apiClient.get(`/api/get_template/${templateIdFromUrl}`).catch(() => null);
+          if (!isMounted) return;
           let matched: DashboardItem | null = null;
-          if (singleItemRes?.status === 'fulfilled' && singleItemRes.value?.data) {
-            const raw = singleItemRes.value.data;
-            matched = raw?.template || raw;
+          if (res?.data) {
+            matched = res.data?.template || res.data;
           }
           if (!matched) {
+            const loadedTemplates = await templatesPromise;
+            if (!isMounted) return;
             matched = loadedTemplates.find((t) => String(t.id) === String(templateIdFromUrl)) ?? null;
           }
           if (matched) {
             setSelectedTemplate(matched);
           }
-        } else if (documentIdFromUrl) {
-          if (singleItemRes?.status === 'fulfilled' && singleItemRes.value?.data) {
-            const raw = singleItemRes.value.data;
-            const doc = raw?.document || raw;
-            if (doc) {
-              setSelectedDocument(doc);
-            }
-          }
+        } catch (err) {
+          console.error('Error loading template for document creation:', err);
+        } finally {
+          if (isMounted) setLoading(false);
         }
-      } catch (err) {
-        console.error('Error loading document creation dependencies:', err);
-      } finally {
+      } else if (documentIdFromUrl) {
+        try {
+          const res = await apiClient.get(`/api/get_document/${documentIdFromUrl}`).catch(() => null);
+          if (!isMounted) return;
+          if (res?.data) {
+            const doc = res.data?.document || res.data;
+            if (doc) setSelectedDocument(doc);
+          }
+        } catch (err) {
+          console.error('Error loading document for document creation:', err);
+        } finally {
+          if (isMounted) setLoading(false);
+        }
+      } else {
         if (isMounted) setLoading(false);
       }
+
+      await Promise.allSettled([usersPromise, deptPromise, templatesPromise]);
     };
 
     loadData();
     return () => {
       isMounted = false;
     };
-  }, [user, templateIdFromUrl, documentIdFromUrl]);
+  }, [user, templateIdFromUrl, documentIdFromUrl, needsInitialItem]);
 
   return (
     <MainLayout fullWidth={true}>

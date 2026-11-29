@@ -61,11 +61,12 @@ function enforceAppRuntimeRole(): void {
 const rawPool = new Pool({
   connectionString: process.env.DATABASE_URL,
   ...(process.env.DB_SSL_REJECT_UNAUTHORIZED === "false" ? { ssl: { rejectUnauthorized: false } } : {}),
-  max: 10,
+  max: 15,
   connectionTimeoutMillis: 20000,
   // Neon (and routers on the way) drop connections that sit idle; keep-alive packets make that happen less often.
   keepAlive: true,
-  idleTimeoutMillis: 30000,
+  keepAliveInitialDelayMillis: 10000,
+  idleTimeoutMillis: 120000,
 });
 
 // A connection that is idle in the pool can die at any time (network drop, Neon closing it: "read ETIMEDOUT").

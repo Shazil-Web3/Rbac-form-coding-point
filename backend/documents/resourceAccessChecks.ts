@@ -4,7 +4,7 @@ import databasePool from "../config/databasePool";
 import type { DatabaseExecutor } from "../types/databasePool";
 import type { AccessAction, ApprovalWorkflow, WorkflowPerson } from "../types/approvalWorkflow";
 import type { AttachmentRow, DocumentRow, DocumentPermissionRow, TemplateRow, UserRow } from "../types/databaseRows";
-import { getEffectiveAccess } from "../access/accessControl";
+import { getEffectiveAccessCached } from "../access/accessControl";
 
 // Is this user listed (by id or email) as a reviewer or approver in a stored workflow?
 // Used as a fallback for older rows that have the workflow JSON but no permission rows.
@@ -60,39 +60,52 @@ export async function assertUserDocumentAccess(
 ): Promise<boolean> {
   if (!documentId || !userId) return false;
   const db = dbPool || databasePool;
+  const isPool = !dbPool || dbPool === databasePool;
 
-  // One row per active permission of this user on the document (or one row with nulls if none).
-  const [docRows] = await db.execute<DocumentAccessRow[]>(
-    `SELECT d.document_id, d.created_by, d.organization_id, d.approvers, d.status,
+  const docSql = `SELECT d.document_id, d.created_by, d.organization_id, d.approvers, d.status,
             dp.permission_type, dp.status as perm_status
      FROM documents d
      LEFT JOIN documentpermissions dp ON d.document_id = dp.document_id AND dp.user_id = ? AND dp.status = 'active'
-     WHERE d.document_id = ?`,
-    [userId, documentId]
-  );
+     WHERE d.document_id = ?`;
+  const userSql = `SELECT id, role, email, organization_id, status, token_version, access_expires_at,
+            temp_view_document_id, temp_view_expires_at, consultant_document_id
+     FROM users WHERE id = ?`;
+
+  type AccessUserRow = Pick<UserRow, "id" | "role" | "email" | "organization_id" | "status" | "token_version"> & {
+    access_expires_at?: Date | null;
+    temp_view_document_id?: string | null;
+    temp_view_expires_at?: Date | string | null;
+    consultant_document_id?: string | null;
+  };
+
+  let docRows: DocumentAccessRow[];
+  let userRows: AccessUserRow[];
+  if (isPool) {
+    [[docRows], [userRows]] = await Promise.all([
+      db.execute<DocumentAccessRow[]>(docSql, [userId, documentId]),
+      db.execute<AccessUserRow[]>(userSql, [userId]),
+    ]);
+  } else {
+    [docRows] = await db.execute<DocumentAccessRow[]>(docSql, [userId, documentId]);
+    if (docRows.length === 0) return false;
+    [userRows] = await db.execute<AccessUserRow[]>(userSql, [userId]);
+  }
 
   if (docRows.length === 0) return false;
 
-  const [userRows] = await db.execute<Pick<UserRow, "id" | "role" | "email" | "organization_id">[]>(
-    "SELECT id, role, email, organization_id FROM users WHERE id = ?",
-    [userId]
-  );
-  const user: Partial<UserRow> & { temp_view_document_id?: string | null; consultant_document_id?: string | null } = userRows[0] || {};
-  const [bindingRows] = await db.execute<{ temp_view_document_id: string | null; consultant_document_id: string | null }[]>(
-    "SELECT temp_view_document_id, consultant_document_id FROM users WHERE id = ?",
-    [userId]
-  );
-  user.temp_view_document_id = bindingRows[0]?.temp_view_document_id ?? null;
-  user.consultant_document_id = bindingRows[0]?.consultant_document_id ?? null;
+  const user: Partial<AccessUserRow> = userRows[0] || {};
   // RBAC reads use the raw pg pool (they do not need to be part of the caller's transaction).
-  const access = await getEffectiveAccess(databasePool.raw, user);
+  const access = await getEffectiveAccessCached(databasePool.raw, {
+    ...user,
+    _preloadedAccessRow: userRows[0] ? user : undefined,
+  });
   if (access.isSuperAdmin) return true;
   // NOTE: the legacy admin bypass lives AFTER the scoped-role branches below, so a
   // Temporary View / Consultant user with legacy users.role = 'admin' is still restricted.
 
   // Scoped roles are checked before the legacy admin bypass below, so a scoped user
   // with legacy users.role = 'admin' is still restricted (role-union bypass).
-  const activeRoleKeys = await loadActiveRoleKeys(userId);
+  const activeRoleKeys = Array.isArray(access.roleKeys) ? access.roleKeys : await loadActiveRoleKeys(userId);
 
   // Never cross organizations. Tech Support is the deliberate exception: it is a
   // cross-org read-only support role, so its holders skip only this org gate
@@ -120,14 +133,10 @@ export async function assertUserDocumentAccess(
   if (activeRoleKeys.includes("temporary_view")) {
     if (requiredAction !== "read") return false;
     if (String(docRows[0]?.status || "").toLowerCase() !== "published") return false;
-    const { rows: [tempRow] } = await databasePool.raw.query(
-      "SELECT temp_view_document_id, temp_view_expires_at FROM users WHERE id = $1",
-      [userId]
-    );
-    const expiresAt = tempRow?.temp_view_expires_at ? new Date(tempRow.temp_view_expires_at).getTime() : NaN;
+    const expiresAt = user.temp_view_expires_at ? new Date(user.temp_view_expires_at).getTime() : NaN;
     if (!Number.isFinite(expiresAt) || expiresAt <= Date.now()) return false;
-    const primaryMatch = Boolean(tempRow?.temp_view_document_id) &&
-      String(tempRow.temp_view_document_id) === String(documentId);
+    const primaryMatch = Boolean(user.temp_view_document_id) &&
+      String(user.temp_view_document_id) === String(documentId);
     const extraMatch = docRows.some((row) => row.perm_status === "active");
     return primaryMatch || extraMatch;
   }
@@ -143,12 +152,8 @@ export async function assertUserDocumentAccess(
       return false;
     }
     if (!isConsultantVisibleStatus(docRows[0]?.status)) return false;
-    const { rows: [consultantRow] } = await databasePool.raw.query(
-      "SELECT consultant_document_id FROM users WHERE id = $1",
-      [userId]
-    );
-    const boundMatch = Boolean(consultantRow?.consultant_document_id) &&
-      String(consultantRow.consultant_document_id) === String(documentId);
+    const boundMatch = Boolean(user.consultant_document_id) &&
+      String(user.consultant_document_id) === String(documentId);
     const invitedMatch = docRows.some((row) => row.perm_status === "active");
     if (!boundMatch && !invitedMatch) return false;
     return isListedInWorkflow(docRows[0]?.approvers ?? "{}", userId, user.email ?? null);
@@ -177,10 +182,9 @@ export async function assertUserDocumentAccess(
   // Backward-compatibility fallback:
   // older workflow documents may have approvers JSON but missing permission rows.
   try {
-    const [[userRow]] = await db.execute<Pick<UserRow, "email">[]>("SELECT email FROM users WHERE id = ?", [userId]);
     const approversRaw = docRows[0]?.approvers;
     if (!approversRaw) return false;
-    return isListedInWorkflow(approversRaw, userId, userRow?.email);
+    return isListedInWorkflow(approversRaw, userId, user.email);
   } catch (e) {
     console.warn("assertUserDocumentAccess fallback parse error:", e);
     return false;
@@ -195,18 +199,36 @@ export async function assertUserTemplateAccess(
 ): Promise<boolean> {
   if (!templateId || !userId) return false;
   const db = dbPool || databasePool;
+  const isPool = !dbPool || dbPool === databasePool;
 
-  const [userRows] = await db.execute<Pick<UserRow, "id" | "organization_id" | "role" | "email" | "template_approver">[]>(
-    "SELECT id, organization_id, role, email, template_approver FROM users WHERE id = ?",
-    [userId]
-  );
+  type TplUserRow = Pick<UserRow, "id" | "organization_id" | "role" | "email" | "template_approver">;
+  type TplRow = Pick<TemplateRow, "id" | "organization_id" | "created_by" | "template_approvers">;
+
+  const userSql = "SELECT id, organization_id, role, email, template_approver FROM users WHERE id = ?";
+  const tplSql = "SELECT id, organization_id, created_by, template_approvers FROM templates WHERE id = ?";
+
+  let userRows: TplUserRow[];
+  let templateRows: TplRow[];
+  let templateRoleKeys: string[];
+
+  if (isPool) {
+    [[userRows], [templateRows], templateRoleKeys] = await Promise.all([
+      db.execute<TplUserRow[]>(userSql, [userId]),
+      db.execute<TplRow[]>(tplSql, [templateId]),
+      loadActiveRoleKeys(userId),
+    ]);
+  } else {
+    [userRows] = await db.execute<TplUserRow[]>(userSql, [userId]);
+    if (userRows.length === 0) return false;
+    [[templateRows], templateRoleKeys] = await Promise.all([
+      db.execute<TplRow[]>(tplSql, [templateId]),
+      loadActiveRoleKeys(userId),
+    ]);
+  }
+
   if (userRows.length === 0) return false;
   const user = userRows[0];
 
-  const [templateRows] = await db.execute<Pick<TemplateRow, "id" | "organization_id" | "created_by" | "template_approvers">[]>(
-    "SELECT id, organization_id, created_by, template_approvers FROM templates WHERE id = ?",
-    [templateId]
-  );
   if (templateRows.length === 0) return false;
   const template = templateRows[0];
 
@@ -218,7 +240,6 @@ export async function assertUserTemplateAccess(
   // Temporary View (Auditor) and Consultant users never see Templates (for example 'sss'): deny every template
   // action here, before the creator / workflow fallbacks below. A platform super admin holding such a role keeps
   // access through the explicit bypass.
-  const templateRoleKeys = await loadActiveRoleKeys(userId);
   if (!templateRoleKeys.includes("super_admin") &&
       (templateRoleKeys.includes("temporary_view") || templateRoleKeys.includes("consultant"))) {
     return false;

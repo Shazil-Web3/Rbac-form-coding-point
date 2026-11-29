@@ -107,27 +107,31 @@ export const dbOps = {
   },
 
   // Get Dashboard Data
-  async listOrganizationUsers(userId: Id) {
-    const [orgResults] = await pool.execute(
-      'SELECT organization_id FROM users WHERE id = ? AND status = ?',
-      [userId, 'active']
-    );
+  async listOrganizationUsers(userId: Id, orgIdHint?: Id | null) {
+    let orgId = orgIdHint;
+    if (!orgId) {
+      const [orgResults] = await pool.execute(
+        'SELECT organization_id FROM users WHERE id = ? AND status = ?',
+        [userId, 'active']
+      );
+      orgId = orgResults[0]?.organization_id;
+    }
 
-    const orgId = orgResults[0].organization_id;
     // rbac_role_name / rbac_role_key: the member's current RBAC role (the Account Management list shows it).
     const [users] = await pool.execute(
       `SELECT u.*,
-              (SELECT r.name FROM user_roles ur
-               JOIN roles r ON r.id = ur.role_id
-               WHERE ur.user_id = u.id
-                 AND (ur.expires_at IS NULL OR ur.expires_at > NOW())
-               ORDER BY r.is_system DESC, r.name LIMIT 1) AS rbac_role_name,
-              (SELECT r.role_key FROM user_roles ur
-               JOIN roles r ON r.id = ur.role_id
-               WHERE ur.user_id = u.id
-                 AND (ur.expires_at IS NULL OR ur.expires_at > NOW())
-               ORDER BY r.is_system DESC, r.name LIMIT 1) AS rbac_role_key
+              ur_top.name AS rbac_role_name,
+              ur_top.role_key AS rbac_role_key
        FROM users u
+       LEFT JOIN LATERAL (
+         SELECT r.name, r.role_key
+         FROM user_roles ur
+         JOIN roles r ON r.id = ur.role_id
+         WHERE ur.user_id = u.id
+           AND (ur.expires_at IS NULL OR ur.expires_at > NOW())
+         ORDER BY r.is_system DESC, r.name
+         LIMIT 1
+       ) ur_top ON true
        WHERE u.organization_id = ? AND u.status != ?`,
       [orgId, 'inactive']
     );
@@ -162,18 +166,37 @@ export const dbOps = {
     return docs.map((doc: any) => normalizeDocumentRowForClient(doc));
   },
 
-  async getUserAccessibleDocuments(userId: Id) {
+  async getUserAccessibleDocuments(userId: Id, authUser?: Express.Request["user"]) {
     // Temporary View (Auditor) and Consultant users never get the org-wide dashboard list:
     // at most the single document bound to them (Auditor: assigned approved document inside
     // its window; Consultant: bound document while still in-review, nothing after approval).
     // The binding applies whenever the user holds the role, even with a second role active.
-    const { rows: scopedGrants }: any = await pool.raw.query(
-      `SELECT DISTINCT r.role_key FROM user_roles ur
-       JOIN roles r ON r.id = ur.role_id
-       WHERE ur.user_id = $1 AND (ur.expires_at IS NULL OR ur.expires_at > NOW())`,
-      [userId]
-    );
-    const scopedKeys: string[] = scopedGrants.map((row: any) => row.role_key);
+    let scopedKeys: string[];
+    let preloadedUser: { id?: Id; organization_id?: Id; role?: string; email?: string } | null = null;
+    if (authUser?.activeRoleKeys && String(authUser.id) === String(userId)) {
+      scopedKeys = authUser.activeRoleKeys;
+      preloadedUser = {
+        id: authUser.id,
+        organization_id: authUser.organization_id,
+        role: authUser.legacyRole ?? authUser.role,
+        email: authUser.email
+      };
+    } else {
+      const [{ rows: scopedGrants }, [userRows]]: any = await Promise.all([
+        pool.raw.query(
+          `SELECT DISTINCT r.role_key FROM user_roles ur
+           JOIN roles r ON r.id = ur.role_id
+           WHERE ur.user_id = $1 AND (ur.expires_at IS NULL OR ur.expires_at > NOW())`,
+          [userId]
+        ),
+        pool.execute(
+          'SELECT id, organization_id, role, email FROM users WHERE id = ?',
+          [userId]
+        )
+      ]);
+      scopedKeys = scopedGrants.map((row: any) => row.role_key);
+      preloadedUser = userRows[0] || null;
+    }
     // Students see training only: no documents in any list.
     if (scopedKeys.includes('student')) {
       return [];
@@ -227,11 +250,7 @@ export const dbOps = {
     }
     // IMPORTANT: Project metadata columns for high-performance dashboard & list rendering.
     // Avoid full-content blobs on list queries while preserving document structure.
-    const [userRows] = await pool.execute(
-      'SELECT id, organization_id, role, email FROM users WHERE id = ?',
-      [userId]
-    );
-    const user = userRows[0];
+    const user = preloadedUser;
     const orgId = user?.organization_id;
     const isAdmin = user?.role === 'admin';
     const userEmail = user?.email ? String(user.email).trim().toLowerCase() : null;
@@ -305,32 +324,38 @@ export const dbOps = {
     return tasks;
   },
 
-  async getTemplates(userId: Id) {
+  async getTemplates(userId: Id, authUser?: Express.Request["user"]) {
     // Auditors, Consultants, Trainers and Students never see Templates
     // (never list 'sss'). Other roles are unaffected.
-    const { rows: scopedGrants }: any = await pool.raw.query(
-      `SELECT DISTINCT r.role_key FROM user_roles ur
-       JOIN roles r ON r.id = ur.role_id
-       WHERE ur.user_id = $1 AND (ur.expires_at IS NULL OR ur.expires_at > NOW())`,
-      [userId]
-    );
-    if (scopedGrants.some((row: any) => ['temporary_view', 'consultant', 'trainer', 'student'].includes(row.role_key))) {
-      return [];
+    let seesAllDrafts: boolean;
+    if (authUser?.activeRoleKeys && Array.isArray(authUser.permissions) && String(authUser.id) === String(userId)) {
+      if (authUser.activeRoleKeys.some((roleKey) => ['temporary_view', 'consultant', 'trainer', 'student'].includes(roleKey))) {
+        return [];
+      }
+      const legacyRole = String(authUser.legacyRole || authUser.role || '').toLowerCase();
+      seesAllDrafts = legacyRole === 'admin' || authUser.permissions.some((perm) =>
+        perm === 'templates.create' || perm === 'templates.delete_draft' || perm === 'templates.manage'
+      );
+    } else {
+      const [{ rows: rolePermRows }, [legacyRoleRows]]: any = await Promise.all([
+        pool.raw.query(
+          `SELECT r.role_key, p.permission_key
+           FROM user_roles ur
+           JOIN roles r ON r.id = ur.role_id
+           LEFT JOIN role_permissions rp ON rp.role_id = r.id
+           LEFT JOIN permissions p ON p.id = rp.permission_id
+             AND p.permission_key IN ('templates.create', 'templates.delete_draft', 'templates.manage')
+           WHERE ur.user_id = $1 AND (ur.expires_at IS NULL OR ur.expires_at > NOW())`,
+          [userId]
+        ),
+        pool.execute('SELECT role FROM users WHERE id = ?', [userId])
+      ]);
+      if (rolePermRows.some((row: any) => ['temporary_view', 'consultant', 'trainer', 'student'].includes(row.role_key))) {
+        return [];
+      }
+      const legacyRole = String(legacyRoleRows[0]?.role || '').toLowerCase();
+      seesAllDrafts = legacyRole === 'admin' || rolePermRows.some((row: any) => Boolean(row.permission_key));
     }
-    // Other people's DRAFT templates are for whoever the matrix lets create / delete drafts (Template Create / Update,
-    // Template Delete / Pull Back), plus the author. Decided by the permission, not by a role name.
-    const [legacyRoleRows] = await pool.execute('SELECT role FROM users WHERE id = ?', [userId]);
-    const legacyRole = String(legacyRoleRows[0]?.role || '').toLowerCase();
-    const { rows: draftPermRows }: any = await pool.raw.query(
-      `SELECT 1 FROM user_roles ur
-       JOIN role_permissions rp ON rp.role_id = ur.role_id
-       JOIN permissions p ON p.id = rp.permission_id
-       WHERE ur.user_id = $1 AND (ur.expires_at IS NULL OR ur.expires_at > NOW())
-         AND p.permission_key IN ('templates.create', 'templates.delete_draft', 'templates.manage')
-       LIMIT 1`,
-      [userId]
-    );
-    const seesAllDrafts = legacyRole === 'admin' || draftPermRows.length > 0;
     const [templates] = await pool.execute(
       `SELECT t.id, t.organization_id, t.name, t.description, t.category_id, t.created_by,
               t.created_at, t.updated_at, t.status, t.version, t.revision_parent_id,

@@ -39,6 +39,8 @@ export interface AuthenticatedUser {
   permissions?: string[];
   accessExpiresAt?: Date | null;
   isSuperAdmin?: boolean;
+  /** Active non-expired RBAC role keys loaded during authenticateToken (undefined when dev mock overrides user/role). */
+  activeRoleKeys?: string[];
   // Not set by authenticateToken today; the audit logger uses them when a route adds them.
   name?: string;
   first_name?: string;

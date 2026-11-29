@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef, useMemo } from 'react';
-import apiClient from '../../../api/apiClient';
+import { getAllDocs, getPublishedDocuments } from '../../../api/documents';
 import { Spin } from 'antd';
 import { FileTextOutlined, SearchOutlined, CheckCircleOutlined } from '@ant-design/icons';
 import './DocumentMentionMenu.css';
@@ -46,15 +46,15 @@ export default function DocumentMentionMenu({
       try {
         setLoading(true);
         // Try dedicated published-documents endpoint first, fallback to all-docs
-        let response;
+        let data;
         try {
-          response = await apiClient.get('/api/published-documents');
+          data = await getPublishedDocuments();
         } catch (err) {
-          response = await apiClient.get('/api/all-docs');
+          data = await getAllDocs();
         }
 
-        if (isMounted && response?.data) {
-          const raw = Array.isArray(response.data) ? response.data : response.data.documents || [];
+        if (isMounted && data) {
+          const raw = Array.isArray(data) ? data : data.documents || [];
           const published = raw.filter(
             (doc: MentionDocument) => (doc.status || '').toLowerCase() === 'published' || (doc.status || '').toLowerCase() === 'revised'
           );

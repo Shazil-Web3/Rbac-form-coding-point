@@ -7,7 +7,7 @@
 
 import React, { useState, useEffect } from 'react';
 import { useAuth } from '../../../utils/authService';
-import apiClient from '../../../api/apiClient';
+import { cachedGet } from '../../../api/cachedGet';
 import type { UserRole } from '../../../types';
 
 // A row of GET /api/users: only the fields the development-only "Permissions Actor" dropdown reads.
@@ -47,8 +47,8 @@ export default function Topbar({ title, user, onMenuToggle, searchVal, onSearchC
       try {
         // Asked as the really logged-in user (not as the current actor): a Consultant / Auditor actor may not read the
         // user list, and an empty list left no way back to Admin in this dropdown.
-        const res = await apiClient.get('/api/users', { headers: { 'X-Skip-Mock-User': '1' } });
-        const list = Array.isArray(res.data) ? res.data : (res.data?.data || []);
+        const data = await cachedGet('/api/users', { headers: { 'X-Skip-Mock-User': '1' } }, { cacheKey: 'users:real' });
+        const list = Array.isArray(data) ? data : (data?.data || []);
         if (isMounted) {
           setOrgUsers(list);
         }

@@ -1,4 +1,5 @@
 import apiClient from './apiClient';
+import { cachedGet } from './cachedGet';
 import type { CostCenterNumberRow, NumberSequenceRow, ProjectNumberRow } from '../types/backend/databaseRows';
 import type { EntityId, Serialized } from '../types';
 
@@ -47,8 +48,7 @@ export const previewDocumentNumber = async (orgId: EntityId, departmentName: str
 
 // List project numbers
 export const listProjectNumbers = async (orgId: EntityId) => {
-  const response = await apiClient.get<ProjectNumber[]>(`/api/numbers/projects/${orgId}`);
-  return response.data;
+  return cachedGet<ProjectNumber[]>(`/api/numbers/projects/${orgId}`);
 };
 
 // Create project number
@@ -65,8 +65,7 @@ export const toggleProjectNumberStatus = async (id: EntityId, status: string) =>
 
 // List cost center numbers
 export const listCostCenterNumbers = async (orgId: EntityId) => {
-  const response = await apiClient.get<CostCenterNumber[]>(`/api/numbers/cost-centers/${orgId}`);
-  return response.data;
+  return cachedGet<CostCenterNumber[]>(`/api/numbers/cost-centers/${orgId}`);
 };
 
 // Create cost center number

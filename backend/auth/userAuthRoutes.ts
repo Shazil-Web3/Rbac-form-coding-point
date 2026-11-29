@@ -11,8 +11,11 @@ import { getEffectiveAccess, getEffectiveRole } from "../access/accessControl";
 
 // True when the user holds Temporary View (Auditor) or Consultant: both are scoped
 // to a single document and never browse the org directory.
-async function isScopedDirectoryUser(pool: any, userId: any): Promise<boolean> {
+async function isScopedDirectoryUser(pool: any, userId: any, authUser?: Request["user"]): Promise<boolean> {
   if (!userId) return false;
+  if (authUser?.activeRoleKeys && String(authUser.id) === String(userId)) {
+    return authUser.activeRoleKeys.includes('temporary_view') || authUser.activeRoleKeys.includes('consultant');
+  }
   const { rows: grants }: any = await pool.raw.query(
     `SELECT DISTINCT r.role_key FROM user_roles ur
      JOIN roles r ON r.id = ur.role_id
@@ -629,11 +632,12 @@ export function registerUserRoutes({
   app.get('/api/org_members/:userId', authenticateToken, async (req: Request, res: Response) => {
     try {
       // Org directory is closed to scoped roles.
-      if (await isScopedDirectoryUser(pool, req.user!.userId || req.user!.id)) {
+      if (await isScopedDirectoryUser(pool, req.user!.userId || req.user!.id, req.user)) {
         return res.status(403).json({ error: 'Access denied' });
       }
       const userId = req.user!.userId;
-      const users = await dbOps.listOrganizationUsers(userId);
+      const orgIdHint = req.user!.organization_id || req.user!.orgId;
+      const users = await dbOps.listOrganizationUsers(userId, orgIdHint);
 
       const sanitizedUsers = users.map((user: any) => {
         const { password_hash, ...userData } = user;
@@ -650,7 +654,7 @@ export function registerUserRoutes({
   app.get('/api/invited_users/:userId', authenticateToken, async (req: Request, res: Response) => {
     try {
       // Org directory is closed to scoped roles.
-      if (await isScopedDirectoryUser(pool, req.user!.userId || req.user!.id)) {
+      if (await isScopedDirectoryUser(pool, req.user!.userId || req.user!.id, req.user)) {
         return res.status(403).json({ error: 'Access denied' });
       }
       const userId = req.user!.userId;
@@ -698,23 +702,24 @@ export function registerUserRoutes({
     try {
       // The org directory is closed to scoped roles: Auditors see one document,
       // Consultants see one document, neither browses the user list.
-      if (await isScopedDirectoryUser(pool, req.user!.userId || req.user!.id)) {
+      if (await isScopedDirectoryUser(pool, req.user!.userId || req.user!.id, req.user)) {
         return res.status(403).json({ success: false, error: 'Access denied' });
       }
       const orgId = req.user!.organization_id || req.user!.orgId;
       const [users] = await pool.execute(
         `SELECT u.id, u.first_name, u.last_name, u.email, u.employee_number, u.role, u.department, u.site, u.template_approver, u.status,
-                (SELECT r.name FROM user_roles ur
-                 JOIN roles r ON r.id = ur.role_id
-                 WHERE ur.user_id = u.id
-                   AND (ur.expires_at IS NULL OR ur.expires_at > NOW())
-                 ORDER BY r.is_system DESC, r.name LIMIT 1) AS rbac_role_name,
-                (SELECT r.role_key FROM user_roles ur
-                 JOIN roles r ON r.id = ur.role_id
-                 WHERE ur.user_id = u.id
-                   AND (ur.expires_at IS NULL OR ur.expires_at > NOW())
-                 ORDER BY r.is_system DESC, r.name LIMIT 1) AS rbac_role_key
+                ur_top.name AS rbac_role_name,
+                ur_top.role_key AS rbac_role_key
          FROM users u
+         LEFT JOIN LATERAL (
+           SELECT r.name, r.role_key
+           FROM user_roles ur
+           JOIN roles r ON r.id = ur.role_id
+           WHERE ur.user_id = u.id
+             AND (ur.expires_at IS NULL OR ur.expires_at > NOW())
+           ORDER BY r.is_system DESC, r.name
+           LIMIT 1
+         ) ur_top ON true
          WHERE u.organization_id = ? AND u.status != ?`,
         [orgId, 'inactive']
       );

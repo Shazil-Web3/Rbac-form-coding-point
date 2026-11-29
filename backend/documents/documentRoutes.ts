@@ -44,15 +44,20 @@ export function registerCoreDocumentRoutes({
 type RestrictedDocScope =
   | { kind: 'temporary_view'; documentId: string | null }
   | { kind: 'consultant'; documentId: string | null };
-async function getRestrictedDocScope(userId: any): Promise<RestrictedDocScope | null> {
+async function getRestrictedDocScope(userId: any, authUser?: Request["user"]): Promise<RestrictedDocScope | null> {
   if (!userId) return null;
-  const { rows: grants }: any = await pool.raw.query(
-    `SELECT DISTINCT r.role_key FROM user_roles ur
-     JOIN roles r ON r.id = ur.role_id
-     WHERE ur.user_id = $1 AND (ur.expires_at IS NULL OR ur.expires_at > NOW())`,
-    [userId]
-  );
-  const keys: string[] = grants.map((row: any) => row.role_key);
+  let keys: string[];
+  if (authUser?.activeRoleKeys && String(authUser.id) === String(userId)) {
+    keys = authUser.activeRoleKeys;
+  } else {
+    const { rows: grants }: any = await pool.raw.query(
+      `SELECT DISTINCT r.role_key FROM user_roles ur
+       JOIN roles r ON r.id = ur.role_id
+       WHERE ur.user_id = $1 AND (ur.expires_at IS NULL OR ur.expires_at > NOW())`,
+      [userId]
+    );
+    keys = grants.map((row: any) => row.role_key);
+  }
   if (!keys.includes('temporary_view') && !keys.includes('consultant')) return null;
   const { rows: [binding] }: any = await pool.raw.query(
     'SELECT temp_view_document_id, temp_view_expires_at, consultant_document_id FROM users WHERE id = $1',
@@ -220,7 +225,7 @@ app.get('/api/check-name-conflict', authenticateToken, async (req: Request, res:
 app.get('/api/all-docs', authenticateToken, async (req: Request, res: Response) => {
   try {
     const userId = req.user!.userId;
-    const docs = await dbOps.getUserAccessibleDocuments(userId);
+    const docs = await dbOps.getUserAccessibleDocuments(userId, req.user);
     res.json(docs);
   } catch (error) {
     console.error('Error fetching documents:', error);
@@ -231,7 +236,7 @@ app.get('/api/all-docs', authenticateToken, async (req: Request, res: Response) 
 app.get('/api/my-docs/:userId', authenticateToken, async (req: Request, res: Response) => {
   try {
     const userId = req.user!.userId;
-    const docs = await dbOps.getUserAccessibleDocuments(userId);
+    const docs = await dbOps.getUserAccessibleDocuments(userId, req.user);
     res.json(docs);
   } catch (error) {
     console.error('Error fetching documents:', error);
@@ -244,7 +249,7 @@ app.get(['/api/published-documents', '/api/published-docs'], authenticateToken, 
   try {
     const userId = req.user!.userId || req.user!.id;
     const orgId = req.user!.organization_id || req.user!.orgId;
-    const scope = await getRestrictedDocScope(userId);
+    const scope = await getRestrictedDocScope(userId, req.user);
     if (scope) {
       // Auditor sees at most the assigned published documents (never Templates);
       // Consultants never see published documents.
@@ -1347,7 +1352,11 @@ app.get('/api/get_document/:documentId', authenticateToken, async (req: Request,
   try {
     const documentId = req.params.documentId;
     const userId = req.user!.userId;
-    let ok = await assertUserDocumentAccess(documentId, userId);
+    const [initialOk, initialRow] = await Promise.all([
+      assertUserDocumentAccess(documentId, userId),
+      dbOps.getDocumentById(documentId),
+    ]);
+    let ok = initialOk;
     if (!ok) {
       // Not in the document's own workflow (author/reviewer/approver) — but a published/
       // revised document is the org's official current record, so any org member may still
@@ -1357,16 +1366,15 @@ app.get('/api/get_document/:documentId', authenticateToken, async (req: Request,
       // Temporary View (Auditor) and Consultant users are never widened here: the Auditor
       // sees only the assigned approved document and the Consultant only the bound
       // in-review document, both enforced by assertUserDocumentAccess above.
-      const scope = await getRestrictedDocScope(userId);
+      const scope = await getRestrictedDocScope(userId, req.user);
       if (!scope) {
         const orgId = req.user!.organization_id || req.user!.orgId;
-        const [[doc]] = await pool.execute('SELECT organization_id, status FROM documents WHERE document_id = ?', [documentId]);
-        const status = String(doc?.status || '').toLowerCase();
-        ok = Boolean(doc) && String(doc.organization_id) === String(orgId) && ['published', 'revised', 'active'].includes(status);
+        const status = String(initialRow?.status || '').toLowerCase();
+        ok = Boolean(initialRow) && String(initialRow.organization_id) === String(orgId) && ['published', 'revised', 'active'].includes(status);
       }
     }
     if (!ok) return res.status(403).json({ error: 'Access denied' });
-    let row = await dbOps.getDocumentById(documentId);
+    let row = initialRow;
     if (!row) return res.status(404).json({ error: 'Document not found' });
     row = await syncDocumentApproversWithTemplate(row);
     res.json(normalizeDocumentRowForClient(row));
@@ -1385,12 +1393,18 @@ app.put('/api/update_document/:documentId', authenticateToken, async (req: Reque
     // Consultants (external, never same-dept) may never edit.
     // Notes are not editing: everybody who may see the document may save them (Temporary View stays read-only).
     const notesOnly = isNotesOnly(req.body) && req.user!.accessLevel?.key !== 'temporary_view';
-    const ok = await assertUserDocumentAccess(documentId, userId, pool, notesOnly ? 'read' : 'edit');
+    const [ok, [existingDocRows]] = await Promise.all([
+      assertUserDocumentAccess(documentId, userId, pool, notesOnly ? 'read' : 'edit'),
+      pool.execute(
+        'SELECT status, title, organization_id, revision_parent_id, approvers, department, document_number, version FROM documents WHERE document_id = ?',
+        [documentId]
+      ),
+    ]);
     if (!ok) return res.status(403).json({ success: false, error: 'Access denied' });
 
+    const existingDoc = existingDocRows?.[0] || null;
     // Finished items are locked on the server too (client: locked in the front AND in the back).
-    const [lockRows] = await pool.execute('SELECT status FROM documents WHERE document_id = ?', [documentId]);
-    const lockReason = lockViolation(lockRows?.[0]?.status, req.body);
+    const lockReason = lockViolation(existingDoc?.status, req.body);
     if (lockReason) return res.status(403).json({ success: false, error: lockReason, message: lockReason });
 
     const {
@@ -1425,15 +1439,10 @@ app.put('/api/update_document/:documentId', authenticateToken, async (req: Reque
     }
 
     // State rule (same as the UI): publish only from approved, archive only from published, etc.
+    const titleBeforeUpdate: string | null = title !== undefined ? (existingDoc?.title ?? null) : null;
     let statusBeforeUpdate: string | null = null;
-    let titleBeforeUpdate: string | null = null;
-    if (title !== undefined) {
-      const [titleRows] = await pool.query('SELECT title FROM documents WHERE document_id = ?', [documentId]);
-      titleBeforeUpdate = titleRows?.[0]?.title ?? null;
-    }
     if (status !== undefined) {
-      const [guardRows] = await pool.query('SELECT status FROM documents WHERE document_id = ?', [documentId]);
-      const currentGuardStatus = guardRows?.[0]?.status;
+      const currentGuardStatus = existingDoc?.status;
       statusBeforeUpdate = currentGuardStatus || null;
       if (currentGuardStatus && String(currentGuardStatus).toLowerCase() !== String(status).toLowerCase()
         && !isStatusTransitionAllowed(currentGuardStatus, status)) {
@@ -1461,8 +1470,7 @@ app.put('/api/update_document/:documentId', authenticateToken, async (req: Reque
     // Check if status is transitioning to an archive status - block if actively referenced
     const archiveStatuses = ['archive_draft', 'pending_archive_review', 'pending_archive_approval', 'archived'];
     if (status && archiveStatuses.includes(status)) {
-      const [currDocStatusRows] = await pool.query('SELECT status FROM documents WHERE document_id = ?', [documentId]);
-      const currentDocStatus = (currDocStatusRows?.[0]?.status || '').toLowerCase();
+      const currentDocStatus = (existingDoc?.status || '').toLowerCase();
       // Only block if we are transitioning FROM a non-archive status (e.g. published) into an archive status
       const isTransitioningToArchive = !archiveStatuses.includes(currentDocStatus);
 
@@ -1524,34 +1532,31 @@ app.put('/api/update_document/:documentId', authenticateToken, async (req: Reque
 
     if (title !== undefined) {
       const cleanTitle = typeof title === 'string' ? title.trim() : title;
-      if (cleanTitle) {
-        const [currRows] = await pool.execute('SELECT title, organization_id, revision_parent_id FROM documents WHERE document_id = ?', [documentId]);
-        if (currRows && currRows.length > 0) {
-          const orgId = currRows[0].organization_id || 1;
-          const currTitle = (currRows[0].title || '').trim();
-          if (cleanTitle.toLowerCase() !== currTitle.toLowerCase()) {
-            let familyIds = [String(documentId)];
-            const rootId = currRows[0].revision_parent_id || documentId;
-            familyIds.push(String(rootId));
-            try {
-              const [famRows] = await pool.execute('SELECT document_id FROM documents WHERE revision_parent_id = ? OR document_id = ?', [rootId, rootId]);
-              famRows.forEach((r: any) => familyIds.push(String(r.document_id)));
-            } catch (_) {}
-            familyIds = Array.from(new Set(familyIds));
+      if (cleanTitle && existingDoc) {
+        const orgId = existingDoc.organization_id || 1;
+        const currTitle = (existingDoc.title || '').trim();
+        if (cleanTitle.toLowerCase() !== currTitle.toLowerCase()) {
+          let familyIds = [String(documentId)];
+          const rootId = existingDoc.revision_parent_id || documentId;
+          familyIds.push(String(rootId));
+          try {
+            const [famRows] = await pool.execute('SELECT document_id FROM documents WHERE revision_parent_id = ? OR document_id = ?', [rootId, rootId]);
+            famRows.forEach((r: any) => familyIds.push(String(r.document_id)));
+          } catch (_) {}
+          familyIds = Array.from(new Set(familyIds));
 
-            const placeholders = familyIds.map(() => '?').join(',');
-            const [conflictRows] = await pool.execute(
-              `SELECT 'template' as type FROM templates WHERE LOWER(TRIM(name)) = LOWER(?) AND organization_id = ?
-               UNION ALL
-               SELECT 'document' as type FROM documents WHERE LOWER(TRIM(title)) = LOWER(?) AND organization_id = ? AND document_id NOT IN (${placeholders})`,
-              [cleanTitle, orgId, cleanTitle, orgId, ...familyIds]
-            );
-            if (conflictRows && conflictRows.length > 0) {
-              return res.status(409).json({
-                success: false,
-                message: 'A document or template with this exact name already exists in your organization. Please choose a unique name.'
-              });
-            }
+          const placeholders = familyIds.map(() => '?').join(',');
+          const [conflictRows] = await pool.execute(
+            `SELECT 'template' as type FROM templates WHERE LOWER(TRIM(name)) = LOWER(?) AND organization_id = ?
+             UNION ALL
+             SELECT 'document' as type FROM documents WHERE LOWER(TRIM(title)) = LOWER(?) AND organization_id = ? AND document_id NOT IN (${placeholders})`,
+            [cleanTitle, orgId, cleanTitle, orgId, ...familyIds]
+          );
+          if (conflictRows && conflictRows.length > 0) {
+            return res.status(409).json({
+              success: false,
+              message: 'A document or template with this exact name already exists in your organization. Please choose a unique name.'
+            });
           }
         }
       }
@@ -1568,15 +1573,8 @@ app.put('/api/update_document/:documentId', authenticateToken, async (req: Reque
     }
     let effectiveApprovers = approvers;
     if (status !== undefined && ['draft', 'pending_revision', 'pending_review', 'pending_approval', 'pending_archive_approval', 'pending_archive_review', 'archive_draft', 'archive_reviewed'].includes(status)) {
-      if (effectiveApprovers === undefined) {
-        try {
-          const [currDoc] = await pool.execute('SELECT approvers FROM documents WHERE document_id = ?', [documentId]);
-          if (currDoc.length > 0 && currDoc[0].approvers) {
-            effectiveApprovers = currDoc[0].approvers;
-          }
-        } catch (fetchErr) {
-          console.error('Error fetching approvers for document status reset:', fetchErr);
-        }
+      if (effectiveApprovers === undefined && existingDoc?.approvers) {
+        effectiveApprovers = existingDoc.approvers;
       }
       if (effectiveApprovers) {
         effectiveApprovers = resetWorkflowState(effectiveApprovers, status);
@@ -1652,8 +1650,11 @@ app.put('/api/update_document/:documentId', authenticateToken, async (req: Reque
     if (result.affectedRows === 0) {
       return res.status(404).json({ success: false, error: 'Document not found' });
     }
-    // The document may have been created before its department was chosen: number it now (no-op when it has one).
-    await assignDocumentNumberIfMissing(pool, documentId);
+    // The document may have been created before its department was chosen: number it now when missing and a department exists.
+    const effectiveDepartment = req.body.department !== undefined ? req.body.department : existingDoc?.department;
+    if (!existingDoc?.document_number && effectiveDepartment) {
+      await assignDocumentNumberIfMissing(pool, documentId);
+    }
     if (approvers !== undefined) {
       await grantDocumentWorkflowPermissions(documentId, approvers, userId);
     }
@@ -1664,18 +1665,32 @@ app.put('/api/update_document/:documentId', authenticateToken, async (req: Reque
       try {
         await pool.execute('DELETE FROM document_related WHERE document_id = ?', [documentId]);
         const uniqueRelated = Array.from(new Set(updatedRelatedDocIds.map(String).filter((rid: string) => rid !== String(documentId))));
-        for (const rid of uniqueRelated) {
-          const [targetCheck] = await pool.execute('SELECT status FROM documents WHERE document_id = ?', [rid]);
-          if (targetCheck.length && NOT_SELECTABLE_STATUSES.includes(targetCheck[0].status)) {
-            console.warn(`[update_document] Skipping related doc ${rid}: published documents cannot be selected as related.`);
-            continue;
-          }
-          await pool.execute(
-            `INSERT INTO document_related (document_id, related_document_id, relationship_type, is_sync_required, created_by)
-             VALUES (?, ?, 'pending_dependency', 1, ?)
-             ON CONFLICT (document_id, related_document_id) DO UPDATE SET relationship_type = 'pending_dependency', is_sync_required = 1`,
-            [documentId, rid, userId]
+        if (uniqueRelated.length > 0) {
+          const placeholders = uniqueRelated.map(() => '?').join(',');
+          const [targetChecks] = await pool.execute(
+            `SELECT document_id, status FROM documents WHERE document_id IN (${placeholders})`,
+            uniqueRelated
           );
+          const statusById = new Map<string, string>(
+            (targetChecks || []).map((row: any) => [String(row.document_id), String(row.status || '')])
+          );
+          const insertRows: any[][] = [];
+          for (const rid of uniqueRelated) {
+            const targetStatus = statusById.get(rid);
+            if (targetStatus !== undefined && NOT_SELECTABLE_STATUSES.includes(targetStatus)) {
+              console.warn(`[update_document] Skipping related doc ${rid}: published documents cannot be selected as related.`);
+              continue;
+            }
+            insertRows.push([documentId, rid, 'pending_dependency', 1, userId]);
+          }
+          if (insertRows.length > 0) {
+            await pool.query(
+              `INSERT INTO document_related (document_id, related_document_id, relationship_type, is_sync_required, created_by)
+               VALUES ?
+               ON CONFLICT (document_id, related_document_id) DO UPDATE SET relationship_type = 'pending_dependency', is_sync_required = 1`,
+              [insertRows]
+            );
+          }
         }
       } catch (relErr) {
         console.warn('[update_document] Notice updating related docs:', (relErr as Error).message);
@@ -1696,13 +1711,17 @@ app.put('/api/update_document/:documentId', authenticateToken, async (req: Reque
       && String(statusBeforeUpdate || '').toLowerCase() !== String(status || '').toLowerCase();
 
     if (logAuditEvent && !documentStatusChanged) {
+      const finalDocTitle = title !== undefined ? title : (existingDoc?.title ?? null);
+      const finalDocVersion = version !== undefined ? (parseInt(version, 10) || 1) : (existingDoc?.version ?? null);
       await logAuditEvent(pool, {
-        orgId: req.user?.organization_id || req.user?.orgId,
+        orgId: existingDoc?.organization_id || req.user?.organization_id || req.user?.orgId,
         userId,
         actionType: 'DOCUMENT_UPDATED',
         resourceType: 'document',
         resourceId: documentId,
         documentId,
+        recordTitle: finalDocTitle,
+        recordVersion: finalDocVersion,
         beforeValue: title !== undefined && titleBeforeUpdate !== title ? `Title: ${titleBeforeUpdate ?? '(empty)'}` : null,
         afterValue: title !== undefined ? `Title: ${title}` : null,
         details: {
