@@ -38,6 +38,7 @@ const mockUser = {
   name: 'Test Administrator',
   role: 'admin',
   orgId: 10,
+  permissions: ['templates.view', 'templates.create', 'templates.edit'],
 };
 
 const mockTemplates = [
@@ -156,11 +157,16 @@ describe('NewTemplatesDashboard Component', () => {
     );
 
     await waitFor(() => {
-      expect(screen.getByText(/v1.2/)).toBeInTheDocument();
+      expect(screen.getByText('Pending Template Beta')).toBeInTheDocument();
     });
 
-    // In Progress tab: more_vert is active
+    // In Progress list tab: more_vert is active; Grid View renders version prefix (v1.2)
     expect(screen.getAllByText('more_vert').length).toBeGreaterThan(0);
+
+    fireEvent.click(screen.getByTitle('Grid View'));
+    await waitFor(() => {
+      expect(screen.getByText(/v1.2/)).toBeInTheDocument();
+    });
   });
 
   test('filters templates by search query', async () => {
@@ -185,5 +191,22 @@ describe('NewTemplatesDashboard Component', () => {
     // Clear search
     fireEvent.click(screen.getByText('Clear'));
     expect(searchInput.value).toBe('');
+  });
+
+  test('hides templates when templates.view permission is disabled in RBAC', async () => {
+    useAuth.mockReturnValue({
+      user: { id: 1, name: 'Restricted Reviewer', role: 'reviewer', orgId: 10, permissions: [] },
+    });
+
+    render(
+      <MemoryRouter>
+        <NewTemplatesDashboard />
+      </MemoryRouter>
+    );
+
+    await waitFor(() => {
+      expect(screen.queryByText('Pending Template Beta')).not.toBeInTheDocument();
+      expect(screen.queryByText('Draft Template Alpha')).not.toBeInTheDocument();
+    });
   });
 });

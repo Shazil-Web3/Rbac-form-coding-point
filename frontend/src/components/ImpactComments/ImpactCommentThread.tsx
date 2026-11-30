@@ -1,6 +1,8 @@
 import React, { useState } from 'react';
 import { useImpactComments } from './ImpactCommentContext';
 import type { ImpactComment } from './impactCommentTypes';
+import { isAdminActor } from '../../utils/permissions';
+import type { AuthUser } from '../../types';
 
 function formatTimestamp(isoStr?: string) {
   if (!isoStr) return '';
@@ -49,7 +51,7 @@ export default function ImpactCommentThread({ comment }: { comment: ImpactCommen
   const isCurrentUserAdmin = Boolean(
     currentUser.is_admin ||
     currentUser.isAdmin ||
-    String(currentUser.role || '').toLowerCase().includes('admin')
+    isAdminActor(currentUser as AuthUser)
   );
 
   const isAuthor = Boolean(

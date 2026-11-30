@@ -23,6 +23,7 @@ import { computeItemDetailsAndFilter } from '../../pages/new/Hub/utils/dashboard
 import type { DashboardViewMode } from '../../components/new/tailwind/ViewToggle';
 import { asApiError } from '../../utils/apiError';
 import { getActiveRbacKey } from '../../components/shared/scopedRoles';
+import { canViewEntity, isAdminActor } from '../../utils/permissions';
 
 export type { DashboardItem, DashboardTab, DashboardType };
 
@@ -238,10 +239,12 @@ export default function useDashboardState(
       setLoading(true);
 
       // Parallelize all requests using Promise.allSettled for maximum speed
+      const allowTemplatesView = canViewEntity(user, 'template');
+      const allowDocumentsView = canViewEntity(user, 'document');
       const [tRes, cRes, dRes, deptsRes, usersRes] = await Promise.allSettled([
-        listTemplates(userId),
+        allowTemplatesView ? listTemplates(userId) : Promise.resolve([]),
         listCategories(orgId),
-        getAllDocs(),
+        allowDocumentsView ? getAllDocs() : Promise.resolve([]),
         listDepartments(orgId),
         // Everybody who may view users gets the full list. A reviewer (no "view users") gets the short list of people
         // they can hand a review to (their own department), which is all the "Assign" popup needs.
@@ -535,11 +538,11 @@ export default function useDashboardState(
     else if (action === 'unsubmit' || action === 'revert') {
       const isArchivedFlow = item?.status === 'pending_archive_review' || item?.status === 'archive_reviewed' || item?.status === 'pending_archive_approval';
       const targetStatus = isArchivedFlow ? 'archive_draft' : 'draft';
-      const label = action === 'unsubmit' ? 'Unsubmit' : (isArchivedFlow ? 'Revert to Archive Draft' : 'Revert to Draft');
+      const label = action === 'unsubmit' ? 'Pull Back' : (isArchivedFlow ? 'Pull Back to Archive Draft' : 'Pull Back to Draft');
       const itemName = item?.name || item?.title || (isTemplate ? 'this template' : 'this document');
       const confirmText = action === 'unsubmit'
-        ? `Unsubmit "${itemName}" and return it to Draft status? Pending review and approval signatures will be reset.`
-        : `Revert "${itemName}" back to ${isArchivedFlow ? 'Archive Draft' : 'Draft'} status? Pending review and approval signatures will be reset.`;
+        ? `Pull back "${itemName}" and return it to Draft status? Pending review and approval signatures will be reset.`
+        : `Pull back "${itemName}" to ${isArchivedFlow ? 'Archive Draft' : 'Draft'} status? Pending review and approval signatures will be reset.`;
 
       const result = await confirmAlert(label, confirmText, label);
       if (!result.isConfirmed) return;
@@ -903,7 +906,7 @@ export default function useDashboardState(
       const s = (item.status || '').toLowerCase();
       return s === 'published' || s === 'active' || s === 'pending_revision';
     }
-    if (user.role === 'admin' || user.role === 'project_manager') return true;
+    if (isAdminActor(user) || getActiveRbacKey(user) === 'project_manager') return true;
     if (Number(item.created_by) === Number(user.id)) return true;
     // Client: a Reviewer / Approver sees all Published items of the organization (the backend sends them), not only the
     // ones they are invited to.

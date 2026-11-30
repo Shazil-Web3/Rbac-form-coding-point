@@ -168,7 +168,7 @@ export const ROUTE_PERMISSION_TABLE: [string, string, string, string][] = [
   ['PUT', '^/api/update_content/[^/]+/?$', 'templates', 'edit'],
   ['DELETE', '^/api/remove_template/[^/]+/?$', 'templates', 'delete'],
   ['PUT', '^/api/templates/[^/]+/custom_approvers/?$', 'templates', 'approve'],
-  ['PATCH', '^/api/templates/[^/]+/pin/?$', 'documents', 'view'],
+  ['PATCH', '^/api/templates/[^/]+/pin/?$', 'templates', 'view'],
   ['PATCH', '^/api/templates/[^/]+/progress/?$', 'templates', 'edit'],
   ['GET', '^/api/templates/[^/]+/notes/?$', 'templates', 'view'],
   ['POST', '^/api/templates/[^/]+/notes/?$', 'templates', 'comment'],

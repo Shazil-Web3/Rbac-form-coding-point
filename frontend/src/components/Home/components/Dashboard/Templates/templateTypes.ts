@@ -122,6 +122,7 @@ export interface TemplateEditorScreenProps {
   templates?: TemplateListRow[];
   onCancel: () => void;
   onSuccess?: () => void;
+  readOnly?: boolean;
 }
 
 /** One department rule of a template's required approvers (as saved in `required_approvers`). */

@@ -21,6 +21,8 @@ interface EditorWrapperProps {
   isRevise?: boolean;
   /** Pass true to lock the editor (archive / preview contexts). Defaults to false. */
   readOnly?: boolean;
+  /** Whether commenting in TipTap is permitted independently of readOnly. */
+  canComment?: boolean;
 }
 
 const EditorWrapper = ({
@@ -37,7 +39,8 @@ const EditorWrapper = ({
   workflowApprovers,
   approvers,
   isRevise = false,
-  readOnly = false
+  readOnly = false,
+  canComment
 }: EditorWrapperProps) => {
   const effectiveIsDraft = isRevise ? false : Boolean(
     isDraft === true ||
@@ -83,6 +86,7 @@ const EditorWrapper = ({
         isActive={isActive}
         mode="create"
         readOnly={readOnly}
+        canComment={canComment}
         user={user}
         templateId={currentTemplateId}
         documentTitle={documentTitle}

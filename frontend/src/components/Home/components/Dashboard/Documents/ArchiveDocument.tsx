@@ -391,7 +391,8 @@ const ArchiveDocument = ({
     } catch (err) {
       console.error('Error saving archive document:', err);
       if (!isAutoSave) {
-        errorAlert('Save Failed', asApiError(err).response?.data?.message || 'Could not save document changes.');
+        const apiErr = asApiError(err).response?.data;
+        errorAlert('Save Failed', apiErr?.message || apiErr?.error || 'Could not save document changes.');
       }
     }
   };

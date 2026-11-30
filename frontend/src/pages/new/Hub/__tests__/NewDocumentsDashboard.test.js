@@ -7,7 +7,7 @@
  */
 
 import React from 'react';
-import { render, screen, waitFor } from '@testing-library/react';
+import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import { MemoryRouter } from 'react-router-dom';
 import NewDocumentsDashboard from '../DocumentsTab';
@@ -39,6 +39,7 @@ const mockUser = {
   name: 'Test Member',
   role: 'member',
   orgId: 10,
+  permissions: ['documents.view', 'documents.create', 'documents.edit'],
 };
 
 const mockDocs = [
@@ -146,10 +147,32 @@ describe('NewDocumentsDashboard Component', () => {
     );
 
     await waitFor(() => {
-      expect(screen.getByText(/v1.1/)).toBeInTheDocument();
+      expect(screen.getByText('Pending Document Beta')).toBeInTheDocument();
     });
 
-    // In Progress tab: more_vert is active
+    // In Progress list tab: more_vert is active; Grid View renders version prefix (v1.1)
     expect(screen.getAllByText('more_vert').length).toBeGreaterThan(0);
+
+    fireEvent.click(screen.getByTitle('Grid View'));
+    await waitFor(() => {
+      expect(screen.getByText(/v1.1/)).toBeInTheDocument();
+    });
+  });
+
+  test('hides documents when documents.view permission is disabled in RBAC', async () => {
+    useAuth.mockReturnValue({
+      user: { id: 1, name: 'Restricted Reviewer', role: 'reviewer', orgId: 10, permissions: [] },
+    });
+
+    render(
+      <MemoryRouter>
+        <NewDocumentsDashboard />
+      </MemoryRouter>
+    );
+
+    await waitFor(() => {
+      expect(screen.queryByText('Pending Document Beta')).not.toBeInTheDocument();
+      expect(screen.queryByText('Draft Document Alpha')).not.toBeInTheDocument();
+    });
   });
 });

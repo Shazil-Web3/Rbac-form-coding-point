@@ -7,7 +7,7 @@
 
 import type { AuthUser, WorkflowPerson } from '../../../../types';
 import type { DashboardApprover, DashboardFilterOptions, DashboardItem, DueDateInfo, HubOrgMember } from '../hubTypes';
-import { hasPermission } from '../../../../utils/permissions';
+import { hasPermission, isAdminActor } from '../../../../utils/permissions';
 import { getActiveRbacKey } from '../../../../components/shared/scopedRoles';
 
 export const getDisplayCategory = (item: DashboardItem): string => {
@@ -132,7 +132,7 @@ export const getReceivedAt = (item?: DashboardItem | null, currentUser?: AuthUse
   }
 
   // 4. Admin or Project Manager viewing an item they did not author
-  if (currentUser.role === 'admin' || currentUser.role === 'project_manager') {
+  if (isAdminActor(currentUser) || getActiveRbacKey(currentUser) === 'project_manager') {
     return item.updated_at || item.created_at;
   }
 
@@ -377,7 +377,7 @@ export const computeItemDetailsAndFilter = (item: DashboardItem, type: 'template
   if (currentUser) {
     const currentUserId = currentUser.id ?? currentUser.userId;
     const currentUserEmail = (currentUser.email || '').trim().toLowerCase();
-    const isAdmin = currentUser.role === 'admin' || currentUser.role === 'project_manager';
+    const isAdmin = isAdminActor(currentUser) || getActiveRbacKey(currentUser) === 'project_manager';
     const isDraft = activeTab === 'Draft';
     const isInProgress = activeTab === 'In Progress';
 
@@ -499,14 +499,13 @@ export const canReassignWorkflowPerson = (
   item: DashboardItem,
   person: WorkflowPersonLike | null | undefined
 ): boolean => {
-  if (!currentUser) return false;
-  // Auditor and Consultant never reassign. Everyone else follows the RBAC matrix rows (client matrix of 2026-11-20):
-  // "Re-assign Tasks to Others" for someone else's task, "Re-assign Own Tasks" (Approver/Reviewer, Author, ...) for your own.
+  if (!currentUser || !person) return false;
   const _key = getActiveRbacKey(currentUser);
   if (_key === 'temporary_view' || _key === 'consultant') return false;
-  if (currentUser.role === 'admin' || currentUser.role === 'project_manager') return true;
-  if (isItemCreator(item, currentUser)) return true;
-  if (hasPermission(currentUser, 'tasks.reassign_others')) return true;
   const isPending = !person?.status || String(person.status).toLowerCase() === 'pending';
-  return isSamePerson(person, currentUser) && isPending && hasPermission(currentUser, 'tasks.reassign_own');
+  if (!isPending) return false;
+  if (isSamePerson(person, currentUser)) {
+    return hasPermission(currentUser, 'tasks.reassign_own');
+  }
+  return hasPermission(currentUser, 'tasks.reassign_others');
 };

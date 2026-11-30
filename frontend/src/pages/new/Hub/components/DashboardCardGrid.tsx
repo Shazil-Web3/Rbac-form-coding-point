@@ -11,7 +11,16 @@ import ApproverAvatars from './ApproverAvatars';
 import ActionMenu from './ActionMenu';
 import { getStatusTagColor, canReassignWorkflowPerson, isItemCreator, isUserAssignedToItem, getHubStatusLabel, isInvolvedInHubItem } from '../utils/dashboardUtils';
 import type { DashboardItem, DashboardListProps, HubOrgMember } from '../hubTypes';
-import { hasPermission } from '../../../../utils/permissions';
+import {
+  canViewEntity,
+  canCreateEntity,
+  canEditEntity,
+  canReviewEntity,
+  canApproveEntity,
+  canDeleteOrPullBackEntity,
+  canObsoleteEntity,
+  isAdminActor,
+} from '../../../../utils/permissions';
 import { getActiveRbacKey } from '../../../../components/shared/scopedRoles';
 
 export default function DashboardCardGrid({
@@ -72,19 +81,12 @@ export default function DashboardCardGrid({
     }
   };
 
-  // Old rules here compared currentUser.role with 'admin' / 'project_manager' / 'author' / 'viewer'. They now follow the
-  // RBAC matrix: org-wide user management stands in for "admin", seeing other people's calendars for "project manager",
-  // and a user without any create / edit row is read-only (the old 'viewer').
-  const isAdminLike = hasPermission(currentUser, 'users.manage');
-  const isManagerLike = isAdminLike || hasPermission(currentUser, 'calendar.view_others');
-  const isReadOnlyUser = !(hasPermission(currentUser, 'documents.create') || hasPermission(currentUser, 'documents.edit') || hasPermission(currentUser, 'templates.create') || hasPermission(currentUser, 'templates.edit'));
-  // Auditors get only the View (eye) action: no pin, no blue action button.
   const isAuditor = getActiveRbacKey(currentUser) === 'temporary_view';
+  const isConsultant = getActiveRbacKey(currentUser) === 'consultant';
   const canEditItem = (item: DashboardItem) => {
     if (!currentUser) return false;
-    // Old: if (currentUser.role === 'author') { owner of a draft only } else admin / project_manager / owner
-    if (isManagerLike) return true;
-    return Number(currentUser.id) === Number(item.created_by) && item.status === 'draft';
+    if (!canEditEntity(currentUser, item.itemType === 'template')) return false;
+    return isAdminActor(currentUser) || (Number(currentUser.id) === Number(item.created_by) && item.status === 'draft');
   };
 
   return (
@@ -95,26 +97,20 @@ export default function DashboardCardGrid({
         const progress = item.progress_value || item.completion_rate || 0;
         const displayDate = item.updated_at ? new Date(item.updated_at).toLocaleDateString() : '';
         const statusLabel = getHubStatusLabel(item.status);
-        // Old: currentUser.role === 'admin' || (owner && (currentUser.role !== 'author' || item.status === 'draft'))
-        const isAuthor = currentUser
-              ? (isAdminLike || (Number(item.created_by) === Number(currentUser.id) && (isManagerLike || item.status === 'draft')))
-              : false;
-        // Resume/Discard ride ownership, super-admin, or the item's own matrix rows —
-        // never users.manage alone. A reviewer with no documents.edit/delete who did
-        // not create the item gets View only. Backend enforces the same rule.
         const isOwner = currentUser ? Number(item.created_by) === Number(currentUser.id) : false;
-        const isSuper = currentUser?.isSuperAdmin === true;
         const isInvolved = isOwner || isUserAssignedToItem(item, currentUser);
         const viewAllLocked = viewAllReadOnly && !isInvolved;
-        // Admin is the RBAC role key, not merely users.manage (a leaked grant must not qualify).
-        const _roleKey = getActiveRbacKey(currentUser);
-        const isAdminRole = _roleKey === 'org_admin' || _roleKey === 'super_admin' || _roleKey === 'admin';
-        const canResume = !isAuditor && !viewAllLocked && (isOwner || isSuper || isAdminRole || (isInvolved && hasPermission(currentUser, item.itemType === 'template' ? 'templates.edit' : 'documents.edit'))); // Task 3: the edit permission alone is not enough, the user must be involved (owner / assigned)
-        // Client rule: only the author (owner), an admin or a super admin sees Discard. A role permission alone (e.g. an author
-        // holding templates.delete_draft) must not show it on someone else's draft: the backend rejects that.
-        const canSeeDelete = !isAuditor && !viewAllLocked && (isSuper || (hasPermission(currentUser, item.itemType === 'template' ? 'templates.delete_draft' : 'documents.delete') && (isOwner || isAdminRole))); // follows the matrix row (Document / Template Delete)
-        // Resume / Discard use canResume / canSeeDelete above (ownership, super-admin, or the
-        // item's own matrix rows) — never users.manage alone.
+        const isAdminRole = isAdminActor(currentUser);
+        const canViewRow = canViewEntity(currentUser, isTemplate) || isAuditor;
+        const canEditRow = canEditEntity(currentUser, isTemplate);
+        const canReviewRow = canReviewEntity(currentUser, isTemplate);
+        const canApproveRow = canApproveEntity(currentUser, isTemplate);
+        const canCreateDocRow = canCreateEntity(currentUser, 'document');
+        const canObsoleteRow = canObsoleteEntity(currentUser, isTemplate);
+        const canDeleteRow = canDeleteOrPullBackEntity(currentUser, isTemplate);
+        const canResume = !isAuditor && !isConsultant && !viewAllLocked && (item.status === 'archive_draft' ? canObsoleteRow : canEditRow) && (isOwner || isAdminRole || isInvolved);
+        const _canSeeDelete = !isAuditor && !isConsultant && !viewAllLocked && canDeleteRow && (isOwner || isAdminRole);
+        void _canSeeDelete;
 
         const isArchiveFlow = item.status === 'archive_draft' || item.status === 'archive_reviewed' || item.status === 'pending_archive_review' || item.status === 'pending_archive_approval';
 
@@ -123,7 +119,7 @@ export default function DashboardCardGrid({
             key={item.id}
             className={`relative hover:z-20 bg-surface-container-lowest border ${isArchiveFlow ? 'border-amber-400/80 shadow-amber-500/5 ring-1 ring-amber-400/30' : 'border-outline-variant'} rounded-xl shadow-sm hover:shadow-md transition-all duration-200 flex flex-col min-h-[220px] cursor-pointer`}
             onDoubleClick={(e) => {
-              if (!(e.target as Element).closest('button') && !(e.target as Element).closest('input') && !(e.target as Element).closest('.action-menu-trigger')) {
+              if (canViewRow && !(e.target as Element).closest('button') && !(e.target as Element).closest('input') && !(e.target as Element).closest('.action-menu-trigger')) {
                 onPreviewItem && onPreviewItem(item);
               }
             }}
@@ -243,7 +239,7 @@ export default function DashboardCardGrid({
               </div>
 
               <div className="flex items-center gap-1.5">
-                {!isAuditor && (
+                {!isAuditor && canViewRow && (
                 <button
                   onClick={() => onTogglePin(item.id!, item.itemType)}
                   className="p-1 hover:bg-surface-container-high rounded text-on-surface-variant/60 hover:text-blue-700 transition-colors"
@@ -257,20 +253,15 @@ export default function DashboardCardGrid({
 
                 {activeTab === 'In Progress' && (
                   (item.status === 'draft' || item.status === 'archive_draft') ? (
-                    (canResume || canSeeDelete) ? (
-                      <>
-                        {canResume && (
-                        <button
-                          onClick={() => onAction(item.status === 'archive_draft' ? 'archive_edit' : 'review', item.id!, item.itemType)}
-                          className={`p-1.5 ${item.status === 'archive_draft' ? 'bg-amber-600 hover:bg-amber-700' : 'bg-blue-700 hover:bg-blue-800'} text-white rounded-lg flex items-center justify-center transition-colors shadow-sm`}
-                          title={item.status === 'archive_draft' ? "Edit Archive Draft" : "Resume"}
-                        >
-                          <span className="material-symbols-outlined text-[16px]">{item.status === 'archive_draft' ? 'inventory_2' : 'edit'}</span>
-                        </button>
-                        )}
-                            {/* Discard now lives only in the Actions (more_vert) menu: one delete action, no separate trash icon. */}
-                      </>
-                    ) : (
+                    canResume ? (
+                      <button
+                        onClick={() => onAction(item.status === 'archive_draft' ? 'archive_edit' : 'review', item.id!, item.itemType)}
+                        className={`p-1.5 ${item.status === 'archive_draft' ? 'bg-amber-600 hover:bg-amber-700' : 'bg-blue-700 hover:bg-blue-800'} text-white rounded-lg flex items-center justify-center transition-colors shadow-sm`}
+                        title={item.status === 'archive_draft' ? "Edit Archive Draft" : "Resume"}
+                      >
+                        <span className="material-symbols-outlined text-[16px]">{item.status === 'archive_draft' ? 'inventory_2' : 'edit'}</span>
+                      </button>
+                    ) : canViewRow ? (
                       <button
                         onClick={() => onAction('preview', item.id!, item.itemType)}
                         className="p-1 hover:bg-surface-container-high rounded text-on-surface-variant/40 transition-colors"
@@ -278,11 +269,12 @@ export default function DashboardCardGrid({
                       >
                         <span className="material-symbols-outlined text-[16px]">visibility</span>
                       </button>
-                    )
+                    ) : null
                   ) : (item.status === 'pending_archive_approval' || item.status === 'pending_archive_review') ? (
                     (() => {
                       const isReview = item.status === 'pending_archive_review';
-                      const isAssigned = (() => {
+                      const hasArchiveStagePerm = isReview ? canReviewRow : canApproveRow;
+                      const isAssigned = hasArchiveStagePerm && (() => {
                         const raw = isTemplate ? item.template_approvers : item.approvers;
                         try {
                           const parsed = typeof raw === 'string' ? JSON.parse(raw) : raw;
@@ -311,7 +303,7 @@ export default function DashboardCardGrid({
                           </div>
                         );
                       }
-                      return (
+                      return canViewRow ? (
                         <button
                           onClick={() => onAction('preview', item.id!, item.itemType)}
                           className="p-1 hover:bg-surface-container-high rounded text-on-surface-variant/40 transition-colors"
@@ -319,10 +311,25 @@ export default function DashboardCardGrid({
                         >
                           <span className="material-symbols-outlined text-[16px]">visibility</span>
                         </button>
-                      );
+                      ) : null;
                     })()
-                  ) : (
-                    (isAuditor || !isInvolvedInHubItem(item, currentUser) /* Task 3: not owner / admin / assigned = eye (View File), never Review */) ? (
+                  ) : (() => {
+                    const statusLower = String(item.status || '').toLowerCase();
+                    const isApprovalStage = statusLower === 'pending_approval' || statusLower === 'approved';
+                    const hasStagePerm = isApprovalStage ? canApproveRow : canReviewRow;
+                    const canActOnReview = !isAuditor && !viewAllLocked && hasStagePerm && isInvolvedInHubItem(item, currentUser);
+                    if (canActOnReview) {
+                      return (
+                        <button
+                          onClick={() => onAction('review', item.id!, item.itemType)}
+                          className="p-1.5 bg-blue-700 hover:bg-blue-800 text-white rounded-lg flex items-center justify-center transition-colors shadow-sm"
+                          title="Review"
+                        >
+                          <span className="material-symbols-outlined text-[16px]">rate_review</span>
+                        </button>
+                      );
+                    }
+                    return canViewRow ? (
                       <button
                         onClick={() => onAction('preview', item.id!, item.itemType)}
                         className="p-1 hover:bg-surface-container-high rounded text-on-surface-variant/40 transition-colors"
@@ -330,33 +337,36 @@ export default function DashboardCardGrid({
                       >
                         <span className="material-symbols-outlined text-[16px]">visibility</span>
                       </button>
-                    ) : (
-                      <button
-                        onClick={() => onAction('review', item.id!, item.itemType)}
-                        className="p-1.5 bg-blue-700 hover:bg-blue-800 text-white rounded-lg flex items-center justify-center transition-colors shadow-sm"
-                        title="Review"
-                      >
-                        <span className="material-symbols-outlined text-[16px]">rate_review</span>
-                      </button>
-                    )
-                  )
+                    ) : null;
+                  })()
                 )}
 
                 {activeTab === 'Published' && !isAuditor && (
-                  <button
-                    onClick={() => onAction(!isReadOnlyUser /* old: currentUser?.role !== 'viewer' */ ? 'use' : 'preview', item.id!, item.itemType)}
-                    className="p-1.5 bg-blue-700 hover:bg-blue-800 text-white rounded-lg flex items-center justify-center transition-colors shadow-sm"
-                    title={!isReadOnlyUser /* old: currentUser?.role !== 'viewer' */ ? (isTemplate ? 'Use Template' : 'Use Document') : (isTemplate ? 'View Template' : 'View Document')}
-                  >
-                    <span className="material-symbols-outlined text-[16px]">{!isReadOnlyUser /* old: currentUser?.role !== 'viewer' */ ? 'note_add' : 'visibility'}</span>
-                  </button>
+                  !isConsultant && canCreateDocRow ? (
+                    <button
+                      onClick={() => onAction('use', item.id!, item.itemType)}
+                      className="p-1.5 bg-blue-700 hover:bg-blue-800 text-white rounded-lg flex items-center justify-center transition-colors shadow-sm"
+                      title={isTemplate ? 'Use Template' : 'Use Document'}
+                    >
+                      <span className="material-symbols-outlined text-[16px]">note_add</span>
+                    </button>
+                  ) : canViewRow ? (
+                    <button
+                      onClick={() => onAction('preview', item.id!, item.itemType)}
+                      className="p-1 hover:bg-surface-container-high rounded text-on-surface-variant/40 transition-colors"
+                      title={isTemplate ? 'View Template' : 'View Document'}
+                    >
+                      <span className="material-symbols-outlined text-[16px]">visibility</span>
+                    </button>
+                  ) : null
                 )}
 
                 {activeTab === 'Archived' && (
                   (item.status === 'pending_archive_approval' || item.status === 'pending_archive_review') ? (
                     (() => {
                       const isReview = item.status === 'pending_archive_review';
-                      const isAssigned = (() => {
+                      const hasArchiveStagePerm = isReview ? canReviewRow : canApproveRow;
+                      const isAssigned = hasArchiveStagePerm && (() => {
                         const raw = isTemplate ? item.template_approvers : item.approvers;
                         try {
                           const parsed = typeof raw === 'string' ? JSON.parse(raw) : raw;
@@ -385,7 +395,7 @@ export default function DashboardCardGrid({
                           </div>
                         );
                       }
-                      return (
+                      return canViewRow ? (
                         <button
                           onClick={() => onAction('preview', item.id!, item.itemType)}
                           className="p-1 hover:bg-surface-container-high rounded text-on-surface-variant/40 transition-colors"
@@ -393,18 +403,10 @@ export default function DashboardCardGrid({
                         >
                           <span className="material-symbols-outlined text-[16px]">visibility</span>
                         </button>
-                      );
+                      ) : null;
                     })()
                   ) : (
-                    isReadOnlyUser /* old: currentUser?.role === 'viewer' */ ? (
-                      <button
-                        onClick={() => onAction('preview', item.id!, item.itemType)}
-                        className="p-1 hover:bg-surface-container-high rounded text-on-surface-variant/40 transition-colors"
-                        title="View File"
-                      >
-                        <span className="material-symbols-outlined text-[16px]">visibility</span>
-                      </button>
-                    ) : (
+                    (!isAuditor && !isConsultant && (canObsoleteRow || canEditRow)) ? (
                       <button
                         onClick={() => onAction('restore', item.id!, item.itemType)}
                         className="p-1.5 bg-blue-700 hover:bg-blue-800 text-white rounded-lg flex items-center justify-center transition-colors shadow-sm"
@@ -412,7 +414,15 @@ export default function DashboardCardGrid({
                       >
                         <span className="material-symbols-outlined text-[16px]">unarchive</span>
                       </button>
-                    )
+                    ) : canViewRow ? (
+                      <button
+                        onClick={() => onAction('preview', item.id!, item.itemType)}
+                        className="p-1 hover:bg-surface-container-high rounded text-on-surface-variant/40 transition-colors"
+                        title="View File"
+                      >
+                        <span className="material-symbols-outlined text-[16px]">visibility</span>
+                      </button>
+                    ) : null
                   )
                 )}
 

@@ -38,8 +38,20 @@ jest.mock('react-router-dom', () => ({
   MemoryRouter: ({ children }) => <div>{children}</div>,
 }));
 
-const mockAuthorUser = { id: 1, name: 'Author Name', role: 'creator', organization_id: 1 };
-const mockViewerUser = { id: 99, name: 'Viewer Name', role: 'viewer', organization_id: 1 };
+const mockAuthorUser = {
+  id: 1,
+  name: 'Author Name',
+  role: 'creator',
+  organization_id: 1,
+  permissions: ['documents.view', 'documents.create', 'documents.edit', 'documents.comment'],
+};
+const mockViewerUser = {
+  id: 99,
+  name: 'Viewer Name',
+  role: 'viewer',
+  organization_id: 1,
+  permissions: ['documents.view'],
+};
 
 const mockDocument = {
   id: 201,
@@ -156,5 +168,25 @@ describe('ReviseFileHub Component Permissions & Tabs Redesign', () => {
     await waitFor(() => {
       expect(screen.getByText('Initial author note')).toBeInTheDocument();
     });
+  });
+
+  test('switches author to Read Only Mode when documents.edit and documents.create are revoked in RBAC', async () => {
+    useAuth.mockReturnValue({
+      user: { id: 1, name: 'Restricted Author', role: 'author', organization_id: 1, permissions: ['documents.view'] },
+    });
+    getDocument.mockResolvedValue(mockDocument);
+
+    render(
+      <MemoryRouter>
+        <ReviseFileHub isDocument={true} />
+      </MemoryRouter>
+    );
+
+    await waitFor(() => {
+      expect(screen.queryByText(/Loading workspace.../)).not.toBeInTheDocument();
+    });
+
+    expect(screen.getByText(/Read Only Mode/)).toBeInTheDocument();
+    expect(screen.queryByText(/Update Document/)).not.toBeInTheDocument();
   });
 });

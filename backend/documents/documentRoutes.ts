@@ -20,6 +20,7 @@ import { canChangeContentInReview, commentActivitySignature, isAssignedReviewer 
 import { NOT_SELECTABLE_STATUSES, checkRelatedDocumentsPublishGate, publishGateMessage } from "./relatedDocumentsHelpers";
 import { cleanPublishedDocument } from "./publishedDocumentCleaner";
 import { userHasPermission } from "../access/accessControl";
+import { checkStatusTransitionPermission, requiredResourceActionForTransition } from "../access/statusTransitionPermissions";
 
 
 export function registerCoreDocumentRoutes({
@@ -1392,17 +1393,26 @@ app.put('/api/update_document/:documentId', authenticateToken, async (req: Reque
     // Content edits are an edit action: Temporary View users are read-only and
     // Consultants (external, never same-dept) may never edit.
     // Notes are not editing: everybody who may see the document may save them (Temporary View stays read-only).
+    const canCommentDoc = userHasPermission(req.user, 'documents.comment') || userHasPermission(req.user, 'documents.review');
+    const canEditDoc = userHasPermission(req.user, 'documents.edit');
     const notesOnly = isNotesOnly(req.body) && req.user!.accessLevel?.key !== 'temporary_view';
-    const [ok, [existingDocRows]] = await Promise.all([
-      assertUserDocumentAccess(documentId, userId, pool, notesOnly ? 'read' : 'edit'),
-      pool.execute(
-        'SELECT status, title, organization_id, revision_parent_id, approvers, department, document_number, version FROM documents WHERE document_id = ?',
-        [documentId]
-      ),
-    ]);
-    if (!ok) return res.status(403).json({ success: false, error: 'Access denied' });
-
+    if (notesOnly && !canCommentDoc) {
+      return res.status(403).json({ success: false, error: 'Forbidden: Missing documents.comment permission' });
+    }
+    const [existingDocRows] = await pool.execute(
+      'SELECT status, title, organization_id, revision_parent_id, approvers, department, document_number, version, notes FROM documents WHERE document_id = ?',
+      [documentId]
+    );
     const existingDoc = existingDocRows?.[0] || null;
+    const requestedStatus = req.body?.status;
+    const requiredAccess = notesOnly
+      ? 'read'
+      : requestedStatus !== undefined
+        ? requiredResourceActionForTransition(existingDoc?.status, requestedStatus, 'edit')
+        : 'edit';
+    const ok = await assertUserDocumentAccess(documentId, userId, pool, requiredAccess);
+    if (!ok) return res.status(403).json({ success: false, error: 'Access denied', message: 'Access denied' });
+
     // Finished items are locked on the server too (client: locked in the front AND in the back).
     const lockReason = lockViolation(existingDoc?.status, req.body);
     if (lockReason) return res.status(403).json({ success: false, error: lockReason, message: lockReason });
@@ -1421,21 +1431,43 @@ app.put('/api/update_document/:documentId', authenticateToken, async (req: Reque
       notes
     } = req.body;
 
-    // Old check: only role 'admin' could publish. Now publishing needs the documents.approve permission (RBAC).
-    // if (status === 'published' && req.user?.role !== 'admin') {
-    if (status === 'published' && !userHasPermission(req.user, 'documents.approve')) {
-      return res.status(403).json({
-        success: false,
-        error: 'Access denied: your role does not have the documents.approve permission needed to publish documents.'
-      });
+    if (notes !== undefined && !canCommentDoc && String(notes ?? '') !== String(existingDoc?.notes ?? '')) {
+      const msg = 'Forbidden: Missing documents.comment permission';
+      return res.status(403).json({ success: false, error: msg, message: msg });
     }
-    // Starting the archive (obsoleting) flow needs the documents.obsolete permission (RBAC matrix row "Obsoleting Document").
-    if (status === 'archive_draft' && !userHasPermission(req.user, 'documents.obsolete')) {
-      return res.status(403).json({
-        success: false,
-        message: 'Access denied: your role does not have the documents.obsolete permission needed to start archiving.',
-        error: 'Access denied: your role does not have the documents.obsolete permission needed to start archiving.'
-      });
+
+    const canObsoleteDoc = userHasPermission(req.user, 'documents.obsolete');
+    const ARCHIVE_PREPARATION_STATUSES = new Set([
+      'archive_draft',
+      'pending_archive_review',
+      'archive_reviewed',
+      'pending_archive_approval',
+      'archived',
+    ]);
+    const requestedStatusLower = String(status ?? '').trim().toLowerCase();
+    const existingStatusLower = String(existingDoc?.status ?? '').trim().toLowerCase();
+    const isStatusChanging = Boolean(status !== undefined && existingDoc?.status && existingStatusLower !== requestedStatusLower);
+    const isArchiveWorkflowSave =
+      ARCHIVE_PREPARATION_STATUSES.has(requestedStatusLower) ||
+      (status === undefined && ARCHIVE_PREPARATION_STATUSES.has(existingStatusLower));
+    const allowedViaObsolete = isArchiveWorkflowSave && canObsoleteDoc;
+    const allowDocContentMetadataEdits = !allowedViaObsolete || canEditDoc;
+
+    const hasNonStatusEditFields =
+      title !== undefined || content !== undefined || elements !== undefined ||
+      cover_page_data !== undefined || impact !== undefined || required_approvers !== undefined;
+    if (!notesOnly && hasNonStatusEditFields && !canEditDoc && !allowedViaObsolete) {
+      const msg = 'Forbidden: Missing documents.edit permission';
+      return res.status(403).json({ success: false, error: msg, message: msg });
+    }
+    if (isStatusChanging) {
+      const permCheck = checkStatusTransitionPermission(req.user, 'document', existingDoc.status, status);
+      if (!permCheck.allowed) {
+        return res.status(403).json({ success: false, message: permCheck.message, error: permCheck.message });
+      }
+    } else if (!notesOnly && !canEditDoc && !allowedViaObsolete) {
+      const msg = 'Forbidden: Missing documents.edit permission';
+      return res.status(403).json({ success: false, error: msg, message: msg });
     }
 
     // State rule (same as the UI): publish only from approved, archive only from published, etc.
@@ -1530,7 +1562,7 @@ app.put('/api/update_document/:documentId', authenticateToken, async (req: Reque
     const updateParts = [];
     const params = [];
 
-    if (title !== undefined) {
+    if (title !== undefined && allowDocContentMetadataEdits) {
       const cleanTitle = typeof title === 'string' ? title.trim() : title;
       if (cleanTitle && existingDoc) {
         const orgId = existingDoc.organization_id || 1;
@@ -1563,11 +1595,11 @@ app.put('/api/update_document/:documentId', authenticateToken, async (req: Reque
       updateParts.push('title = ?');
       params.push(title);
     }
-    if (content !== undefined) {
+    if (content !== undefined && allowDocContentMetadataEdits) {
       updateParts.push('content = ?');
       params.push(safeJsonStringify(content));
     }
-    if (elements !== undefined) {
+    if (elements !== undefined && allowDocContentMetadataEdits) {
       updateParts.push('elements = ?');
       params.push(safeJsonStringify(elements));
     }
@@ -1597,40 +1629,40 @@ app.put('/api/update_document/:documentId', authenticateToken, async (req: Reque
       updateParts.push('status = ?');
       params.push(status);
     }
-    if (cover_page_data !== undefined) {
+    if (cover_page_data !== undefined && allowDocContentMetadataEdits) {
       updateParts.push('cover_page_data = ?');
       params.push(safeJsonStringify(cover_page_data));
     }
-    if (version !== undefined) {
+    if (version !== undefined && allowDocContentMetadataEdits) {
       updateParts.push('version = ?');
       params.push(parseInt(version, 10) || 1);
     }
-    if (revision_parent_id !== undefined) {
+    if (revision_parent_id !== undefined && allowDocContentMetadataEdits) {
       updateParts.push('revision_parent_id = ?');
       // a document can never be its own parent
       params.push((revision_parent_id && String(revision_parent_id) !== String(documentId)) ? revision_parent_id : null);
     }
-    if (impact !== undefined) {
+    if (impact !== undefined && allowDocContentMetadataEdits) {
       updateParts.push('impact = ?');
       params.push(safeJsonStringify(impact));
     }
-    if (notes !== undefined) {
+    if (notes !== undefined && (allowDocContentMetadataEdits || (canCommentDoc && String(notes ?? '') !== String(existingDoc?.notes ?? '')))) {
       updateParts.push('notes = ?');
       params.push(notes);
     }
-    if (req.body.template_id !== undefined) {
+    if (req.body.template_id !== undefined && allowDocContentMetadataEdits) {
       updateParts.push('template_id = ?');
       params.push(req.body.template_id || null);
     }
-    if (req.body.project_number !== undefined) {
+    if (req.body.project_number !== undefined && allowDocContentMetadataEdits) {
       updateParts.push('project_number = ?');
       params.push(req.body.project_number || null);
     }
-    if (req.body.cost_center_number !== undefined) {
+    if (req.body.cost_center_number !== undefined && allowDocContentMetadataEdits) {
       updateParts.push('cost_center_number = ?');
       params.push(req.body.cost_center_number || null);
     }
-    if (req.body.department !== undefined) {
+    if (req.body.department !== undefined && allowDocContentMetadataEdits) {
       updateParts.push('department = ?');
       params.push(req.body.department || null);
     }
@@ -1768,7 +1800,13 @@ app.put('/api/update_document_content/:documentId', authenticateToken, async (re
     // A Consultant may only add comments: the access check asks for "comment" instead of "edit", and below only their
     // comments are kept (see isConsultantSaver).
     const isConsultantSaver = req.user!.accessLevel?.key === 'consultant';
-    const ok = await assertUserDocumentAccess(documentId, userId, pool, isConsultantSaver ? 'comment' : 'edit');
+    const canEditDoc = !isConsultantSaver && userHasPermission(req.user, 'documents.edit');
+    const canCommentDoc = userHasPermission(req.user, 'documents.comment') || userHasPermission(req.user, 'documents.review');
+    const isCommentOnlyMode = isConsultantSaver || (!canEditDoc && canCommentDoc);
+    if (!isConsultantSaver && !canEditDoc && !canCommentDoc) {
+      return res.status(403).json({ success: false, error: 'Forbidden: Missing documents.edit or documents.comment permission' });
+    }
+    const ok = await assertUserDocumentAccess(documentId, userId, pool, isCommentOnlyMode ? 'comment' : 'edit');
     if (!ok) return res.status(403).json({ success: false, error: 'Access denied' });
 
     const [rows] = await pool.execute(
@@ -1920,6 +1958,39 @@ app.put('/api/update_document_content/:documentId', authenticateToken, async (re
     const incomingContentStr = typeof incomingContent === 'string' ? incomingContent : JSON.stringify(incomingContent);
     const isContentModified = stripHtml(incomingContentStr) !== stripHtml(dbContent);
 
+    if (isCommentOnlyMode && !isConsultantSaver && isContentModified) {
+      return res.status(403).json({ success: false, error: 'Forbidden: Editing document content requires documents.edit permission' });
+    }
+    if (isCommentOnlyMode && !isConsultantSaver) {
+      updatedCommentsData.headerHTML = dbElements.headerHTML || '';
+      updatedCommentsData.footerHTML = dbElements.footerHTML || '';
+      updatedCommentsData.logo = dbElements.logo || null;
+      updatedCommentsData.logoText = dbElements.logoText || '';
+      updatedCommentsData.logoTextRight = dbElements.logoTextRight || '';
+      updatedCommentsData.orientation = dbElements.orientation || 'portrait';
+      updatedCommentsData.paperSize = dbElements.paperSize || 'A4';
+      updatedCommentsData.pagesState = dbElements.pagesState || null;
+      updatedCommentsData.references = dbElements.references || [];
+      updatedCommentsData.manualReferences = dbElements.manualReferences || [];
+      newElements.headerHTML = updatedCommentsData.headerHTML;
+      newElements.footerHTML = updatedCommentsData.footerHTML;
+      newElements.logo = updatedCommentsData.logo;
+      newElements.logoText = updatedCommentsData.logoText;
+      newElements.logoTextRight = updatedCommentsData.logoTextRight;
+      newElements.orientation = updatedCommentsData.orientation;
+      newElements.paperSize = updatedCommentsData.paperSize;
+      newElements.pagesState = updatedCommentsData.pagesState;
+      newElements.references = updatedCommentsData.references;
+      newElements.manualReferences = updatedCommentsData.manualReferences;
+    }
+
+    const commentsOrSuggestionsModified =
+      commentActivitySignature(dbElements.comments, dbElements.suggestedEdits) !==
+      commentActivitySignature(updatedCommentsData.comments, updatedCommentsData.suggestions);
+    if (!canCommentDoc && commentsOrSuggestionsModified) {
+      return res.status(403).json({ success: false, error: 'Forbidden: Modifying comments or suggestions requires documents.comment permission' });
+    }
+
     // Review stage (client sheet rows 27 and 28): who saved, and is that person an assigned reviewer of this document?
     let saverEmail: string | null = null;
     try {
@@ -1944,8 +2015,7 @@ app.put('/api/update_document_content/:documentId', authenticateToken, async (re
     // just like when the content changes.
     const reviewerChangedComments =
       isAssignedReviewer(dbApprovers, userId, saverEmail) &&
-      commentActivitySignature(dbElements.comments, dbElements.suggestedEdits) !==
-        commentActivitySignature(updatedCommentsData.comments, updatedCommentsData.suggestions);
+      commentsOrSuggestionsModified;
 
     // Auto-revert reviewers (client's updated code): only when the content really changed (or a reviewer commented, see
     // above) AND the document is already "reviewed". Then EVERY reviewer who had marked it reviewed goes back to pending (no matter who edited), and the
@@ -2138,6 +2208,9 @@ app.delete('/api/remove_document/:documentId', authenticateToken, async (req: Re
     }
 
     const doc = docs[0];
+    if (!userHasPermission(req.user, 'documents.delete')) {
+      return res.status(403).json({ error: 'Forbidden: Missing documents.delete permission' });
+    }
     // State rule (same as the UI Delete button): only draft-like items can be deleted.
     if (!canDeleteInStatus(doc.status)) {
       return res.status(403).json({ success: false, error: `Not allowed: a document in "${doc.status}" status cannot be deleted.` });
@@ -2187,6 +2260,14 @@ app.put('/api/restore_document/:documentId', authenticateToken, async (req: Requ
     }
 
     const doc = docs[0];
+    const docStatusLower = String(doc.status || '').toLowerCase();
+    const canRestoreStatus =
+      docStatusLower === 'archived' || docStatusLower === 'old'
+        ? userHasPermission(req.user, 'documents.obsolete') || userHasPermission(req.user, 'documents.edit')
+        : userHasPermission(req.user, 'documents.delete') || userHasPermission(req.user, 'documents.edit');
+    if (!canRestoreStatus) {
+      return res.status(403).json({ success: false, error: 'Forbidden: Missing permission to restore document' });
+    }
     const cleanedApprovers = doc.approvers ? JSON.stringify(resetWorkflowState(doc.approvers, 'draft')) : null;
     if (cleanedApprovers) {
       await pool.execute('UPDATE documents SET status = "draft", approvers = ?, progress_value = 0, updated_at = CURRENT_TIMESTAMP WHERE document_id = ?', [cleanedApprovers, documentId]);
@@ -2250,9 +2331,13 @@ app.post('/api/documents/:id/notes', authenticateToken, async (req: Request, res
     const userId = req.user?.userId || req.user?.id;
     const { content, isPrivate } = req.body || {};
 
-    // Notes are open to everybody who may see the document; Temporary View users stay read-only and
-    // Consultants only reach their bound in-review document (the read check enforces that).
-    const isAuthorized = req.user?.accessLevel?.key !== 'temporary_view' && await assertUserDocumentAccess(id, userId, pool, 'read');
+    const canCommentDoc = userHasPermission(req.user, 'documents.comment') || userHasPermission(req.user, 'documents.review');
+    if (!canCommentDoc || req.user?.accessLevel?.key === 'temporary_view') {
+      return res.status(403).json({ success: false, error: 'Forbidden: Missing documents.comment permission' });
+    }
+
+    // Notes are open to everybody who may see the document and holds documents.comment permission.
+    const isAuthorized = await assertUserDocumentAccess(id, userId, pool, 'read');
     if (!isAuthorized) {
       return res.status(403).json({ success: false, error: 'Access denied' });
     }

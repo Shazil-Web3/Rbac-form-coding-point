@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import CompletionRate from './CompletionRate';
 import type { AuthUser } from '../../../types';
-import { hasPermission } from '../../../utils/permissions';
+import { hasPermission, isAdminActor } from '../../../utils/permissions';
 
 /** A person in a card's approver list. */
 interface CardApprover {
@@ -60,13 +60,16 @@ export default function DocumentCard({ document, onAction, currentUser }: Docume
   // Each button now follows a row of the RBAC dashboard matrix. "Owner or admin" stays as the ownership rule:
   // the owner, or someone with org-wide user management (what role 'admin' used to mean), may act on the item.
   const isOwner = Number(created_by) === Number(currentUser?.id);
-  const isAdminLike = hasPermission(currentUser, 'users.manage');
+  const isAdminLike = isAdminActor(currentUser);
   const ownsOrAdmin = isOwner || isAdminLike;
+  const canViewRow = hasPermission(currentUser, 'documents.view');
   const canEditRow = hasPermission(currentUser, 'documents.edit');
   const canCreateRow = hasPermission(currentUser, 'documents.create');
   const canDeleteRow = hasPermission(currentUser, 'documents.delete');
+  const canReviewRow = hasPermission(currentUser, 'documents.review');
   const canApproveRow = hasPermission(currentUser, 'documents.approve');
   const canObsoleteRow = hasPermission(currentUser, 'documents.obsolete');
+  const canExportRow = hasPermission(currentUser, 'documents.file_access');
 
   // Version formatted with lowercase 'v' prefix
   const formattedVersion = version
@@ -225,7 +228,7 @@ export default function DocumentCard({ document, onAction, currentUser }: Docume
             <div className="flex gap-1">
               <button 
                 onClick={() => onAction('edit', id)}
-                /* old: disabled={!isAuthor} */ disabled={!ownsOrAdmin || !canEditRow}
+                disabled={!ownsOrAdmin || !canEditRow}
                 className="p-1.5 text-on-surface-variant hover:text-primary hover:bg-surface-container rounded disabled:opacity-40" 
                 title="Edit"
               >
@@ -233,7 +236,7 @@ export default function DocumentCard({ document, onAction, currentUser }: Docume
               </button>
               <button 
                 onClick={() => onAction('submit', id)}
-                /* old: disabled={!isAuthor} */ disabled={!ownsOrAdmin || !canCreateRow}
+                disabled={!ownsOrAdmin || !canEditRow}
                 className="p-1.5 text-on-surface-variant hover:text-primary hover:bg-surface-container rounded disabled:opacity-40" 
                 title="Submit for Review"
               >
@@ -241,7 +244,7 @@ export default function DocumentCard({ document, onAction, currentUser }: Docume
               </button>
               <button 
                 onClick={() => onAction('delete', id)}
-                /* old: disabled={!isAuthor} */ disabled={!ownsOrAdmin || !canDeleteRow}
+                disabled={!ownsOrAdmin || !canDeleteRow}
                 className="p-1.5 text-error hover:bg-error-container rounded disabled:opacity-40" 
                 title="Delete"
               >
@@ -255,21 +258,23 @@ export default function DocumentCard({ document, onAction, currentUser }: Docume
             <div className="flex gap-1">
               <button 
                 onClick={() => onAction('revise', id)}
-                className="p-1.5 text-on-surface-variant hover:text-primary hover:bg-surface-container rounded" 
+                disabled={!canCreateRow}
+                className="p-1.5 text-on-surface-variant hover:text-primary hover:bg-surface-container rounded disabled:opacity-40" 
                 title="Revise"
               >
                 <span className="material-symbols-outlined" style={{ fontSize: '18px' }}>edit</span>
               </button>
               <button 
                 onClick={() => onAction('export', id)}
-                className="p-1.5 text-on-surface-variant hover:text-primary hover:bg-surface-container rounded" 
+                disabled={!canExportRow}
+                className="p-1.5 text-on-surface-variant hover:text-primary hover:bg-surface-container rounded disabled:opacity-40" 
                 title="Export PDF"
               >
                 <span className="material-symbols-outlined" style={{ fontSize: '18px' }}>picture_as_pdf</span>
               </button>
               <button 
                 onClick={() => onAction('archive', id)}
-                /* old: disabled={!isAdmin} */ disabled={!canObsoleteRow}
+                disabled={!canObsoleteRow}
                 className="p-1.5 text-on-surface-variant hover:text-primary hover:bg-surface-container rounded disabled:opacity-40" 
                 title="Archive"
               >
@@ -277,7 +282,8 @@ export default function DocumentCard({ document, onAction, currentUser }: Docume
               </button>
               <button 
                 onClick={() => onAction('preview', id)}
-                className="px-3 py-1.5 bg-primary text-on-primary rounded font-label-sm text-label-sm hover:opacity-90 ml-1 font-semibold transition-opacity"
+                disabled={!canViewRow}
+                className="px-3 py-1.5 bg-primary text-on-primary rounded font-label-sm text-label-sm hover:opacity-90 ml-1 font-semibold transition-opacity disabled:opacity-40"
               >
                 Open
               </button>
@@ -300,14 +306,15 @@ export default function DocumentCard({ document, onAction, currentUser }: Docume
                   <div className="absolute right-0 bottom-full mb-2 w-48 rounded-lg bg-surface-container-lowest border border-outline-variant shadow-lg z-40 py-1 text-xs text-left">
                     <button
                       onClick={() => { setMenuOpen(false); onAction('review', id); }}
-                      className="w-full px-4 py-2 hover:bg-surface-container-low text-on-surface flex items-center gap-2 font-semibold"
+                      disabled={!(canReviewRow || canApproveRow)}
+                      className="w-full px-4 py-2 hover:bg-surface-container-low text-on-surface disabled:opacity-40 flex items-center gap-2 font-semibold"
                     >
                       <span className="material-symbols-outlined" style={{ fontSize: '16px' }}>rate_review</span>
                       Review
                     </button>
                     <button
                       onClick={() => { setMenuOpen(false); onAction('publish', id); }}
-                      /* old: disabled={!isAdmin && !(isAuthor && approvers?.every(a => a.status === 'approved' || a.status === 'reviewed'))} */ disabled={!canApproveRow || !(isAdminLike || (isOwner && approvers?.every(a => a.status === 'approved' || a.status === 'reviewed')))}
+                      disabled={!canApproveRow || !(isAdminLike || (isOwner && approvers?.every(a => a.status === 'approved' || a.status === 'reviewed')))}
                       className="w-full px-4 py-2 hover:bg-surface-container-low text-on-surface disabled:opacity-40 flex items-center gap-2 font-semibold"
                     >
                       <span className="material-symbols-outlined" style={{ fontSize: '16px' }}>publish</span>
@@ -315,19 +322,19 @@ export default function DocumentCard({ document, onAction, currentUser }: Docume
                     </button>
                     <button
                       onClick={() => { setMenuOpen(false); onAction('revert', id); }}
-                      /* old: disabled={!isAuthor && !isAdmin} */ disabled={!ownsOrAdmin || !canEditRow}
+                      disabled={!ownsOrAdmin || !canDeleteRow}
                       className="w-full px-4 py-2 hover:bg-surface-container-low text-on-surface disabled:opacity-40 flex items-center gap-2 font-semibold"
                     >
                       <span className="material-symbols-outlined" style={{ fontSize: '16px' }}>settings_backup_restore</span>
-                      Revert to Draft
+                      Pull Back to Draft
                     </button>
                     <button
                       onClick={() => { setMenuOpen(false); onAction('unsubmit', id); }}
-                      /* old: disabled={!isAuthor && !isAdmin} */ disabled={!ownsOrAdmin || !canEditRow}
+                      disabled={!ownsOrAdmin || !canDeleteRow}
                       className="w-full px-4 py-2 hover:bg-surface-container-low text-on-surface disabled:opacity-40 flex items-center gap-2 font-semibold"
                     >
                       <span className="material-symbols-outlined" style={{ fontSize: '16px' }}>undo</span>
-                      Unsubmit
+                      Pull Back
                     </button>
                   </div>
                 </>

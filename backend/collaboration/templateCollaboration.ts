@@ -4,8 +4,9 @@
 //   `template-<id>`  comments and suggestions added/removed while a template is edited or reviewed
 // "template-editor" is the room for a template that is still being drafted.
 // Comments/suggestions are stored in the templates table; the other events are only relayed to the room.
-import { assertUserDocumentAccess } from "../documents/resourceAccessChecks";
+import { assertUserDocumentAccess, assertUserTemplateAccess } from "../documents/resourceAccessChecks";
 import { isContentLocked } from "../documents/contentLock";
+import { canAccess, getEffectiveAccessCached } from "../access/accessControl";
 import type {
   AuthenticatedSocket, CollaborationDependencies, JoinTemplateEditorPayload, JoinTemplatePayload, JoinTemplateReviewPayload,
   JoinTemplateRoomPayload, LeaveTemplateRoomPayload, RemoveTemplateCommentPayload, RemoveTemplateCommentReplyPayload,
@@ -13,6 +14,35 @@ import type {
   TemplateContentChangePayload, TemplateCursorUpdatePayload, TemplateSuggestionPayload, TemplateSuggestionReplyPayload,
   TemplateUserPresencePayload, UpdateTemplateCommentPayload, UpdateTemplateContentPayload, UpdateTemplateSuggestionPayload,
 } from "../types/socketEvents";
+
+async function canTemplateSocketAction(
+  pool: CollaborationDependencies["pool"],
+  socket: AuthenticatedSocket,
+  templateId: string | number | undefined,
+  action: "read" | "edit" | "comment"
+): Promise<boolean> {
+  const userId = socket.user?.userId;
+  if (!userId || !templateId) return false;
+
+  if (action !== "read") {
+    const access = await getEffectiveAccessCached(pool.raw, {
+      id: userId,
+      email: socket.user?.email,
+      role: socket.user?.legacyRole,
+    });
+    if (!access.isSuperAdmin) {
+      const allowed =
+        action === "edit"
+          ? canAccess(access.permissions, "templates", "edit")
+          : canAccess(access.permissions, "templates", "comment") || canAccess(access.permissions, "templates", "review");
+      if (!allowed) return false;
+    }
+    const [lockRows] = await pool.execute("SELECT status FROM templates WHERE id = ?", [templateId]);
+    if (isContentLocked(lockRows?.[0]?.status)) return false;
+  }
+
+  return assertUserTemplateAccess(String(templateId), userId, pool, action);
+}
 
 export function registerTemplateCollaboration(socket: AuthenticatedSocket, { io, pool }: CollaborationDependencies): void {
   // Socket.io connection handler 1: Template room presence and updates
@@ -41,8 +71,12 @@ export function registerTemplateCollaboration(socket: AuthenticatedSocket, { io,
   });
 
   // Handle content changes
-  socket.on('templateContentChange', (data: TemplateContentChangePayload) => {
+  socket.on('templateContentChange', async (data: TemplateContentChangePayload) => {
     const { templateId, content, userId, userName } = data;
+    if (!(await canTemplateSocketAction(pool, socket, templateId, 'edit'))) {
+      socket.emit('templateError', { error: 'Forbidden: Missing templates.edit permission or template locked' });
+      return;
+    }
     const roomId = `template:${templateId}`;
 
     console.log(`📝 Content update from ${userName} in ${roomId}`);
@@ -97,7 +131,8 @@ export function registerTemplateCollaboration(socket: AuthenticatedSocket, { io,
   });
 
   // Handle template comment events
-  socket.on("addTemplateComment", ({ templateId, comment }: TemplateCommentPayload) => {
+  socket.on("addTemplateComment", async ({ templateId, comment }: TemplateCommentPayload) => {
+    if (!(await canTemplateSocketAction(pool, socket, templateId, 'comment'))) return;
     const room = `template-review-${templateId}`;
     socket.to(room).emit("receiveTemplateComment", { comment });
     console.log(`Template comment added: 
@@ -108,7 +143,8 @@ export function registerTemplateCollaboration(socket: AuthenticatedSocket, { io,
   });
 
   // Handle template suggestion events
-  socket.on("addTemplateSuggestion", ({ templateId, suggestion }: TemplateSuggestionPayload) => {
+  socket.on("addTemplateSuggestion", async ({ templateId, suggestion }: TemplateSuggestionPayload) => {
+    if (!(await canTemplateSocketAction(pool, socket, templateId, 'comment'))) return;
     const room = `template-review-${templateId}`;
     socket.to(room).emit("receiveTemplateSuggestion", { suggestion });
     console.log(`Template suggestion added: 
@@ -249,6 +285,10 @@ export function registerTemplateCollaboration(socket: AuthenticatedSocket, { io,
   socket.on('templateContentChange', async (data: TemplateContentChangePayload) => {
     try {
       const { templateId, content, userId, userName, userEmail, timestamp } = data;
+      if (!(await canTemplateSocketAction(pool, socket, templateId, 'edit'))) {
+        socket.emit('templateError', { error: 'Forbidden: Missing templates.edit permission or template locked' });
+        return;
+      }
       const roomId = `template:${templateId}`;
 
       console.log(`📝 Template content change received:`, {
@@ -342,6 +382,7 @@ export function registerTemplateCollaboration(socket: AuthenticatedSocket, { io,
     console.log(`[Socket] updateTemplateContent from user ${userId} for template ${templateId}`);
 
     try {
+      if (!(await canTemplateSocketAction(pool, socket, templateId, 'edit'))) return;
       // Relay to everyone else in the template room, never back to the sender (no echo).
       socket.to(`template-${templateId}`).emit('templateContentUpdated', {
         templateId,
@@ -359,33 +400,39 @@ export function registerTemplateCollaboration(socket: AuthenticatedSocket, { io,
   });
 
   // Handle comment add/update/delete
-  socket.on('addComment', ({ templateId, comment }: TemplateCommentPayload) => {
+  socket.on('addComment', async ({ templateId, comment }: TemplateCommentPayload) => {
+    if (!(await canTemplateSocketAction(pool, socket, templateId, 'comment'))) return;
     console.log(`[Socket] Comment added to template ${templateId}`);
     io.to(`template-${templateId}`).emit('commentAdded', { templateId, comment });
   });
 
-  socket.on('updateComment', ({ templateId, commentId, updates }: UpdateTemplateCommentPayload) => {
+  socket.on('updateComment', async ({ templateId, commentId, updates }: UpdateTemplateCommentPayload) => {
+    if (!(await canTemplateSocketAction(pool, socket, templateId, 'comment'))) return;
     console.log(`[Socket] Comment ${commentId} updated in template ${templateId}`);
     io.to(`template-${templateId}`).emit('commentUpdated', { templateId, commentId, updates });
   });
 
-  socket.on('deleteComment', ({ templateId, commentId }: RemoveTemplateCommentPayload) => {
+  socket.on('deleteComment', async ({ templateId, commentId }: RemoveTemplateCommentPayload) => {
+    if (!(await canTemplateSocketAction(pool, socket, templateId, 'comment'))) return;
     console.log(`[Socket] Comment ${commentId} deleted from template ${templateId}`);
     io.to(`template-${templateId}`).emit('commentDeleted', { templateId, commentId });
   });
 
   // Handle suggestion add/update/delete
-  socket.on('addSuggestion', ({ templateId, suggestion }: TemplateSuggestionPayload) => {
+  socket.on('addSuggestion', async ({ templateId, suggestion }: TemplateSuggestionPayload) => {
+    if (!(await canTemplateSocketAction(pool, socket, templateId, 'comment'))) return;
     console.log(`[Socket] Suggestion added to template ${templateId}`);
     io.to(`template-${templateId}`).emit('suggestionAdded', { templateId, suggestion });
   });
 
-  socket.on('updateSuggestion', ({ templateId, suggestionId, updates }: UpdateTemplateSuggestionPayload) => {
+  socket.on('updateSuggestion', async ({ templateId, suggestionId, updates }: UpdateTemplateSuggestionPayload) => {
+    if (!(await canTemplateSocketAction(pool, socket, templateId, 'comment'))) return;
     console.log(`[Socket] Suggestion ${suggestionId} updated in template ${templateId}`);
     io.to(`template-${templateId}`).emit('suggestionUpdated', { templateId, suggestionId, updates });
   });
 
-  socket.on('deleteSuggestion', ({ templateId, suggestionId }: RemoveTemplateSuggestionPayload) => {
+  socket.on('deleteSuggestion', async ({ templateId, suggestionId }: RemoveTemplateSuggestionPayload) => {
+    if (!(await canTemplateSocketAction(pool, socket, templateId, 'comment'))) return;
     console.log(`[Socket] Suggestion ${suggestionId} deleted from template ${templateId}`);
     io.to(`template-${templateId}`).emit('suggestionDeleted', { templateId, suggestionId });
   });

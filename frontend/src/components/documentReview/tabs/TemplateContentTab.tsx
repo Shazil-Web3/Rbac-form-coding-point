@@ -76,6 +76,7 @@ interface TemplateContentTabProps {
   userRole?: string;
   isDocument?: boolean;
   readOnly?: boolean;
+  canComment?: boolean;
   isReferenceView?: boolean;
   handleReview?: () => void;
   handleApprove?: () => void;
@@ -127,6 +128,7 @@ const TemplateContentTab = ({
   userRole,
   isDocument = false,
   readOnly = false,
+  canComment,
   isReferenceView = false,
   handleReview,
   handleApprove,
@@ -189,6 +191,7 @@ const TemplateContentTab = ({
                   isApprovalState={parsedTemplate?.status === 'pending_approval' || parsedTemplate?.status === 'approved'}
                   isDocument={isDocument}
                   readOnly={readOnly}
+                  canComment={isReferenceView ? false : canComment}
                   hideCommentRail={['published', 'active'].includes(String(parsedTemplate?.status ?? '').toLowerCase())}
                   documentTitle={documentTitle}
                   syncTitleToHeader={isWorkflowState}

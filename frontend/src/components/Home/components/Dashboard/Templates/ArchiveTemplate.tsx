@@ -417,7 +417,8 @@ const ArchiveTemplate = ({
     } catch (error) {
       console.error('Error saving archive template:', error);
       if (!isAutoSave) {
-        errorAlert('Save Failed', asApiError(error).response?.data?.message || 'Could not save template changes.');
+        const apiErr = asApiError(error).response?.data;
+        errorAlert('Save Failed', apiErr?.message || apiErr?.error || 'Could not save template changes.');
       }
     }
   };

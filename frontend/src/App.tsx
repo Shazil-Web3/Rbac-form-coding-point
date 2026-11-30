@@ -62,7 +62,7 @@ function App() {
           
           {/* PROTECTED UNIFIED DOCUMENT EDITOR ROUTE */}
           <Route path="/document/:docId" element={
-            <ProtectedRoute>
+            <ProtectedRoute requiredPermission="documents.view">
               <EditDocumentHub />
             </ProtectedRoute>
           } />
@@ -141,7 +141,7 @@ function App() {
             </ProtectedRoute>
           } />
           <Route path="/template/:tempId" element={
-            <ProtectedRoute>
+            <ProtectedRoute requiredPermission="templates.view">
               <EditTemplateHub />
             </ProtectedRoute>
           } />

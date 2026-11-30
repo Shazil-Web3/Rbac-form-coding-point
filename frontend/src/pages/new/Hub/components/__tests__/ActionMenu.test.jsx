@@ -38,7 +38,8 @@ describe('ActionMenu Permissions', () => {
 
   test('does NOT render Publish button for Approver (non-admin) when item is approved', () => {
     useAuth.mockReturnValue({
-      user: { id: 3, role: 'approver' }
+      // Approver role: has approve + delete permissions but NOT users.manage (not admin)
+      user: { id: 3, role: 'approver', permissions: ['documents.approve', 'documents.view', 'documents.delete'] }
     });
 
     const item = {
@@ -80,7 +81,7 @@ describe('ActionMenu Permissions', () => {
 
   test('does NOT render Approve/Decline Archive for Admin if not assigned as approver', () => {
     useAuth.mockReturnValue({
-      user: { id: 1, role: 'admin', email: 'admin@example.com', permissions: ['users.manage', 'documents.approve', 'templates.approve', 'documents.edit', 'templates.edit', 'documents.delete', 'templates.delete_draft'] }
+      user: { id: 1, role: 'admin', email: 'admin@example.com', permissions: ['users.manage', 'documents.view', 'documents.approve', 'templates.approve', 'documents.edit', 'templates.edit', 'documents.delete', 'templates.delete_draft'] }
     });
 
     const item = {
@@ -108,7 +109,8 @@ describe('ActionMenu Permissions', () => {
 
   test('renders Approve/Decline Archive for assigned approver', () => {
     useAuth.mockReturnValue({
-      user: { id: 5, role: 'user', email: 'assigned@example.com' }
+      // Assigned approver: has approve and view permissions
+      user: { id: 5, role: 'user', email: 'assigned@example.com', permissions: ['documents.approve', 'documents.view'] }
     });
 
     const item = {
@@ -182,10 +184,10 @@ describe('ActionMenu Permissions', () => {
   });
 
   test('reviewer non-author without document rows sees View eye only, NO Resume/Discard on draft', () => {
-    // Gabe case: legacy reviewer, holds users.manage only, did not create the draft,
+    // Gabe case: legacy reviewer, holds users.manage and documents.view, did not create the draft,
     // and holds no documents.edit / documents.delete row.
     useAuth.mockReturnValue({
-      user: { id: 45, role: 'reviewer', permissions: ['users.manage'] }
+      user: { id: 45, role: 'reviewer', permissions: ['users.manage', 'documents.view'] }
     });
 
     const item = {
@@ -209,7 +211,7 @@ describe('ActionMenu Permissions', () => {
     // Gabe's live shape: legacy role reviewer with an active review_approval grant
     // (union includes documents.edit) — view-all must still not grant Resume/Discard.
     useAuth.mockReturnValue({
-      user: { id: 45, role: 'reviewer', accessLevel: { key: 'review_approval', name: 'Approver/Reviewer' }, permissions: ['documents.create', 'documents.edit', 'documents.review'] }
+      user: { id: 45, role: 'reviewer', accessLevel: { key: 'review_approval', name: 'Approver/Reviewer' }, permissions: ['documents.create', 'documents.edit', 'documents.review', 'documents.view'] }
     });
 
     const item = {
@@ -252,7 +254,8 @@ describe('ActionMenu Permissions', () => {
 
   test('author sees Edit + Discard on OWN draft only, view eye on someone else draft', () => {
     useAuth.mockReturnValue({
-      user: { id: 4, role: 'author', permissions: ['documents.create'] }
+      // Author: has create + edit + delete for their own docs
+      user: { id: 4, role: 'author', permissions: ['documents.create', 'documents.edit', 'documents.delete', 'documents.view'] }
     });
 
     const ownDraft = {
@@ -284,7 +287,7 @@ describe('ActionMenu Permissions', () => {
 
   test('view-all ON: uninvolved reviewer sees View eye only even with document rows', () => {
     useAuth.mockReturnValue({
-      user: { id: 45, role: 'reviewer', permissions: ['users.manage', 'documents.create', 'documents.edit', 'documents.delete'] }
+      user: { id: 45, role: 'reviewer', permissions: ['documents.view', 'documents.create', 'documents.edit', 'documents.delete'] }
     });
 
     const item = {
@@ -304,7 +307,8 @@ describe('ActionMenu Permissions', () => {
 
   test('view-all ON: involved author still sees Edit on own draft', () => {
     useAuth.mockReturnValue({
-      user: { id: 4, role: 'author', permissions: ['documents.create'] }
+      // Author owns the draft: has create + edit permissions
+      user: { id: 4, role: 'author', permissions: ['documents.create', 'documents.edit', 'documents.view'] }
     });
 
     const item = {
@@ -322,7 +326,8 @@ describe('ActionMenu Permissions', () => {
 
   test('consultant assigned to in-review doc sees Review + View only, NO Unsubmit', () => {
     useAuth.mockReturnValue({
-      user: { id: 45, role: 'viewer', accessLevel: { key: 'consultant', name: 'Consultant' }, permissions: [] }
+      // Consultant: assigned reviewer with review + view permissions, no delete/edit
+      user: { id: 45, role: 'viewer', accessLevel: { key: 'consultant', name: 'Consultant' }, permissions: ['documents.review', 'documents.view'] }
     });
 
     const item = {
@@ -348,7 +353,8 @@ describe('ActionMenu Permissions', () => {
 
   test('reviewer assigned to in-review doc sees Review + View only, NO Unsubmit', () => {
     useAuth.mockReturnValue({
-      user: { id: 45, role: 'reviewer', email: 'gabe123@gmail.com', permissions: [] }
+      // Reviewer: has review + view permissions but not delete/edit — cannot unsubmit
+      user: { id: 45, role: 'reviewer', email: 'gabe123@gmail.com', permissions: ['documents.review', 'documents.view'] }
     });
 
     const item = {
@@ -370,9 +376,9 @@ describe('ActionMenu Permissions', () => {
     expect(screen.queryByText('Unsubmit')).not.toBeInTheDocument();
   });
 
-  test('admin sees Edit + Discard on ANY draft (users.manage, no delete rows)', () => {
+  test('admin WITHOUT documents.delete sees Edit on ANY draft but NO Discard', () => {
     useAuth.mockReturnValue({
-      user: { id: 1, role: 'admin', permissions: ['users.manage', 'documents.create', 'documents.edit', 'documents.review', 'templates.create', 'templates.edit'] }
+      user: { id: 1, role: 'admin', permissions: ['users.manage', 'documents.view', 'documents.create', 'documents.edit', 'documents.review', 'templates.create', 'templates.edit'] }
     });
 
     const item = {
@@ -386,7 +392,85 @@ describe('ActionMenu Permissions', () => {
     fireEvent.click(screen.getByTitle('More Actions'));
 
     expect(screen.getByText('Edit')).toBeInTheDocument();
+    expect(screen.queryByText('Discard')).not.toBeInTheDocument();
+  });
+
+  test('admin WITH documents.delete (or isSuperAdmin) sees Edit + Discard on ANY draft', () => {
+    const item = {
+      id: 310,
+      itemType: 'document',
+      created_by: 2,
+      status: 'draft'
+    };
+
+    useAuth.mockReturnValue({
+      user: { id: 1, role: 'admin', permissions: ['users.manage', 'documents.view', 'documents.edit', 'documents.delete'] }
+    });
+    const { rerender } = render(<ActionMenu item={item} activeTab="In Progress" onAction={onAction} />);
+    fireEvent.click(screen.getByTitle('More Actions'));
+    expect(screen.getByText('Edit')).toBeInTheDocument();
     expect(screen.getByText('Discard')).toBeInTheDocument();
+
+    useAuth.mockReturnValue({
+      user: { id: 9, role: 'superadmin', isSuperAdmin: true, permissions: [] }
+    });
+    rerender(<ActionMenu item={item} activeTab="In Progress" onAction={onAction} />);
+    expect(screen.getByText('Edit')).toBeInTheDocument();
+    expect(screen.getByText('Discard')).toBeInTheDocument();
+  });
+
+  test('enforces template RBAC toggles for view, edit, delete_draft (pull back), obsolete, review, and approve', () => {
+    // 1. Author with templates.delete_draft sees Unsubmit / Discard; without it sees neither
+    const pendingTemplate = {
+      id: 401,
+      itemType: 'template',
+      created_by: 10,
+      status: 'pending_review',
+      template_approvers: JSON.stringify({
+        reviewers: [{ userId: 20, email: 'rev@x.com', status: 'pending' }],
+        approvers: []
+      })
+    };
+
+    useAuth.mockReturnValue({
+      user: { id: 10, role: 'author', permissions: ['templates.view', 'templates.delete_draft'] }
+    });
+    const { rerender } = render(<ActionMenu item={pendingTemplate} activeTab="In Progress" onAction={onAction} />);
+    fireEvent.click(screen.getByTitle('More Actions'));
+    expect(screen.getByText('Unsubmit')).toBeInTheDocument();
+
+    useAuth.mockReturnValue({
+      user: { id: 10, role: 'author', permissions: ['templates.view'] }
+    });
+    rerender(<ActionMenu item={pendingTemplate} activeTab="In Progress" onAction={onAction} />);
+    expect(screen.queryByText('Unsubmit')).not.toBeInTheDocument();
+
+    // 2. Assigned reviewer loses Review when templates.review is revoked
+    useAuth.mockReturnValue({
+      user: { id: 20, role: 'reviewer', email: 'rev@x.com', permissions: ['templates.view'] }
+    });
+    rerender(<ActionMenu item={pendingTemplate} activeTab="In Progress" onAction={onAction} />);
+    expect(screen.queryByText('Review')).not.toBeInTheDocument();
+    expect(screen.getByText('View')).toBeInTheDocument();
+
+    // 3. Author on published template sees Archive only when templates.obsolete is granted
+    const publishedTemplate = {
+      id: 402,
+      itemType: 'template',
+      created_by: 10,
+      status: 'published'
+    };
+    useAuth.mockReturnValue({
+      user: { id: 10, role: 'author', permissions: ['templates.view', 'templates.obsolete'] }
+    });
+    rerender(<ActionMenu item={publishedTemplate} activeTab="Published" onAction={onAction} />);
+    expect(screen.getByText('Archive')).toBeInTheDocument();
+
+    useAuth.mockReturnValue({
+      user: { id: 10, role: 'author', permissions: ['templates.view'] }
+    });
+    rerender(<ActionMenu item={publishedTemplate} activeTab="Published" onAction={onAction} />);
+    expect(screen.queryByText('Archive')).not.toBeInTheDocument();
   });
 });
 

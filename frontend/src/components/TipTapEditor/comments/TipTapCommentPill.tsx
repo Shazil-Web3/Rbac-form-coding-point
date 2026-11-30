@@ -11,8 +11,9 @@ import { toastAlert } from '../../../utils/alerts';
  * Client (2026-11-20): Lock and Reference stay here; the duplicates were removed from the top toolbar.
  */
 const TipTapCommentPill = ({ system }: { system: TipTapCommentSystem }) => {
-  const { pillPos, handleAddComment, handleAddSuggestEdit, isDraft, editor } = system;
+  const { pillPos, handleAddComment, handleAddSuggestEdit, isDraft, editor, canComment = true, canEditContent = true } = system;
   if (!pillPos.show || !editor || editor.isDestroyed) return null;
+  if (!canComment && !canEditContent) return null;
 
   const lock = getSelectionLockSummary(editor);
   const ref = getReferenceSummary(editor);
@@ -44,20 +45,26 @@ const TipTapCommentPill = ({ system }: { system: TipTapCommentSystem }) => {
       }}
       onMouseDown={stop}
     >
+      {canComment && (
       <button type="button" title="Comment" style={{ padding: '8px', marginBottom: '2px', borderRadius: '50%' }} onClick={(e) => { e.stopPropagation(); handleAddComment(); }}>
         <i className="bi bi-chat-left-text" style={{ fontSize: '16px' }} />
       </button>
-      {!isDraft && (
+      )}
+      {!isDraft && canComment && canEditContent && (
         <button type="button" title="Suggest edit" style={{ padding: '8px', borderRadius: '50%' }} onClick={(e) => { e.stopPropagation(); handleAddSuggestEdit(); }}>
           <i className="bi bi-pencil-square" style={{ fontSize: '16px' }} />
         </button>
       )}
+      {canEditContent && (
+      <>
       <button type="button" title={lockTitle} disabled={lock.lockedByOther} style={{ padding: '8px', marginTop: '2px', borderRadius: '50%' }} onClick={(e) => { e.stopPropagation(); toggleSelectionLock(editor); }}>
         {lock.locked && !lock.lockedByOther ? <LockOpen size={16} /> : <Lock size={16} />}
       </button>
       <button type="button" title={ref.inAnchor ? 'Remove reference' : 'Add reference'} style={{ padding: '8px', marginTop: '2px', borderRadius: '50%' }} onClick={(e) => { e.stopPropagation(); if (!(editor.chain().focus() as any).toggleReferenceAnchor().run()) toastAlert('Select some text to add a reference.', 'info'); }}>
         <BookMarked size={16} />
       </button>
+      </>
+      )}
     </div>
   );
 };

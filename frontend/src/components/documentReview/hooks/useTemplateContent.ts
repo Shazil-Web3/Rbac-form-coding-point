@@ -19,7 +19,8 @@ export const useTemplateContent = (
   initialData: Partial<ExtractedCommentsPayload> | null | undefined,
   currentUser: AuthUser | null | undefined,
   pagesContainerRef: RefObject<HTMLElement | null> | undefined,
-  setParsedTemplate?: Dispatch<SetStateAction<PreviewItem>>
+  setParsedTemplate?: Dispatch<SetStateAction<PreviewItem>>,
+  readOnly = false
 ) => {
   const [contentHtml, setContentHtml] = useState<any>("");
   const [comments, setComments] = useState<PreviewComment[]>([]);
@@ -382,6 +383,7 @@ export const useTemplateContent = (
     
     const templateId = parsedTemplate?.id || parsedTemplate?.template_id;
     if (!templateId) return;
+    if (readOnly) return;
     // Socket-received content must never be saved or re-emitted: the peer already has it.
     if (isRemoteUpdateRef.current) {
       isRemoteUpdateRef.current = false;
@@ -413,7 +415,7 @@ export const useTemplateContent = (
         debouncedSocketEmitRef.current.flush();
       }
     };
-  }, [contentHtml, lastSavedContent, headerHTML, footerHTML, logo, logoText, logoTextRight, orientation, paperSize, pagesState, parsedTemplate, currentUser]);
+  }, [contentHtml, lastSavedContent, headerHTML, footerHTML, logo, logoText, logoTextRight, orientation, paperSize, pagesState, parsedTemplate, currentUser, readOnly]);
 
 
   // Helper: read the LIVE DOM content from the editor pages container.

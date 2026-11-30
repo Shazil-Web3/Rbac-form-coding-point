@@ -15,10 +15,10 @@ const item = {
   created_by_email: 'owner@x.com',
   template_approvers: JSON.stringify({ reviewers: [reviewerGabe, reviewerWilliam], approvers: [] })
 };
-const gabe = { id: 7, email: 'gabe@x.com', role: 'reviewer' };
-const owner = { id: 3, email: 'owner@x.com', role: 'author' };
-const admin = { id: 1, email: 'admin@x.com', role: 'admin' };
-const stranger = { id: 99, email: 'other@x.com', role: 'reviewer' };
+const gabe = { id: 7, email: 'gabe@x.com', role: 'reviewer', permissions: ['tasks.reassign_own', 'templates.view'] };
+const owner = { id: 3, email: 'owner@x.com', role: 'author', permissions: ['tasks.reassign_others', 'templates.view'] };
+const admin = { id: 1, email: 'admin@x.com', role: 'admin', permissions: ['tasks.reassign_others', 'users.manage', 'templates.view'] };
+const stranger = { id: 99, email: 'other@x.com', role: 'reviewer', permissions: ['tasks.reassign_own', 'templates.view'] };
 
 describe('who may reassign', () => {
   test('admin can reassign anybody', () => {
@@ -31,6 +31,11 @@ describe('who may reassign', () => {
     expect(canReassignWorkflowPerson(gabe, item, reviewerGabe)).toBe(true);
     expect(canReassignWorkflowPerson(gabe, item, reviewerWilliam)).toBe(false);
     expect(canReassignWorkflowPerson(gabe, item, { ...reviewerGabe, status: 'reviewed' })).toBe(false);
+  });
+  test('denies reassignment when RBAC reassign permissions are missing', () => {
+    expect(canReassignWorkflowPerson({ id: 7, email: 'gabe@x.com', role: 'reviewer', permissions: [] }, item, reviewerGabe)).toBe(false);
+    expect(canReassignWorkflowPerson({ id: 3, email: 'owner@x.com', role: 'author', permissions: [] }, item, reviewerWilliam)).toBe(false);
+    expect(canReassignWorkflowPerson({ id: 1, email: 'admin@x.com', role: 'admin', permissions: [] }, item, reviewerWilliam)).toBe(false);
   });
   test('somebody not in the workflow cannot reassign', () => {
     expect(canReassignWorkflowPerson(stranger, item, reviewerGabe)).toBe(false);

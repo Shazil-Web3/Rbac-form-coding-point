@@ -2,9 +2,11 @@ import React, { useState, useEffect, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import axios from 'axios';
 import { successAlert, errorAlert, toastAlert } from '../../../../../utils/alerts';
-import { Form, Button, Row, Col, Tabs, Badge, Dropdown, Empty, Tooltip } from 'antd';
+import { Form, Button, Row, Col, Tabs, Badge, Dropdown, Empty, Tooltip, ConfigProvider } from 'antd';
 import { FileTextOutlined, SaveOutlined, FileTextTwoTone, EditOutlined, FileSearchOutlined, MessageOutlined, LeftOutlined, RightOutlined, DownOutlined, PaperClipOutlined, BookOutlined, HistoryOutlined, ArrowLeftOutlined } from '@ant-design/icons';
 import moment from 'moment';
+import apiClient from '../../../../../api/apiClient';
+import { canCommentEntity, canEditEntity } from '../../../../../utils/permissions';
 
 import { debounce } from 'lodash';
 import { stripCommentHighlights } from '../../../../../utils/templateUtils';
@@ -22,9 +24,11 @@ import { useDirectApprovalWarning } from '../../../../shared/DirectApprovalWarni
 import { defaultDueDatePickerValue } from '../../../../../utils/defaultDueDate';
 
 
-const ReviseTemplate = ({ fetchUserData, template, user, users, categories, departments, templates = [], onCancel, onSuccess }: TemplateEditorScreenProps) => {
+const ReviseTemplate = ({ fetchUserData, template, user, users, categories, departments, templates = [], onCancel, onSuccess, readOnly = false }: TemplateEditorScreenProps) => {
   const [form] = Form.useForm();
   const navigate = useNavigate();
+  const canEditTpl = !readOnly && canEditEntity(user, 'template');
+  const canCommentTpl = canCommentEntity(user, 'template');
 
   const handleCancelClick = (e: React.SyntheticEvent) => {
     if (e) {
@@ -468,6 +472,7 @@ const handleRemoveTemplateApprover = (userId: number | string) => {
 
   // Explicitly structure data for submission
 const handleSubmit = (status = 'pending', isAutoSave = false, overrideContentData: TemplateContentData | null = null) => {
+  if (!canEditTpl) return;
   // Determine the actual status based on approver type
   let finalStatus = status;
   if (status === 'pending') {
@@ -732,11 +737,13 @@ const items = [
       >
         Next <RightOutlined />
       </Button>
+      {canEditTpl && (
       <Dropdown menu={{ items }} placement="bottomRight">
         <Button size="small" type="primary">
           Update Template <DownOutlined />
         </Button>
       </Dropdown>
+      )}
       <Tooltip title="Back" placement="left" getPopupContainer={(trigger) => trigger.parentElement || document.body}>
         <Button 
           type="default"
@@ -752,15 +759,17 @@ const items = [
 
   // Basic information tab content
   const renderBasicInfoTab = () => (
-    <ReviseTemplateBasicInfoTab
-      template={template}
-      templates={templates}
-      user={user}
-      filterCategory={filterCategory}
-      setCategory={setCategory}
-      categories={categories}
-      getParentPath={getParentPath}
-    />
+    <ConfigProvider componentDisabled={!canEditTpl}>
+      <ReviseTemplateBasicInfoTab
+        template={template}
+        templates={templates}
+        user={user}
+        filterCategory={filterCategory}
+        setCategory={setCategory}
+        categories={categories}
+        getParentPath={getParentPath}
+      />
+    </ConfigProvider>
   );
 
   // Content tab (integrating with external content editor)
@@ -778,7 +787,24 @@ const items = [
           status={template?.status ?? undefined}
           isDraft={false}
           isRevise={true}
+          readOnly={!canEditTpl}
+          canComment={canCommentTpl}
           onAutoSaveRequested={(data, instant) => {
+            if (!canEditTpl) {
+              const targetId = currentTemplateId || template?.id || template?._id;
+              if (instant && canCommentTpl && targetId) {
+                const payload = {
+                  ...(contentData || {}),
+                  comments: data?.comments ?? contentData?.comments ?? [],
+                };
+                void apiClient.put(`/api/update_template_content/${targetId}`, {
+                  content: contentData?.content || '',
+                  comments: JSON.stringify(payload),
+                  userId: user?.id
+                }).catch((err) => console.error('Comment save failed:', err));
+              }
+              return;
+            }
             if (instant) {
               if (currentTemplateId || getFieldValue('name')) {
                 handleSubmit('draft', true, data);
@@ -799,7 +825,8 @@ const items = [
     <TemplateNotesTab 
       parsedTemplate={template} 
       associationType="template" 
-      currentUser={user} 
+      currentUser={user}
+      readOnly={!canCommentTpl}
       onNotesChange={(newNotes: string) => form.setFieldsValue({ notes: newNotes })}
     />
   );
@@ -884,7 +911,7 @@ const items = [
                     <AttachmentsTab 
                       associationType="template" 
                       associationId={currentTemplateId || template?.id} 
-                      canEdit={true} 
+                      canEdit={canEditTpl} 
                     />
                   )
                 },
@@ -913,7 +940,7 @@ const items = [
                           return { ...safePrev, manualReferences: refs };
                         });
                       }}
-                      canEdit={true}
+                      canEdit={canEditTpl}
                     />
                   )
                 },

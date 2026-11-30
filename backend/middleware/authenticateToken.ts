@@ -11,6 +11,116 @@ import {
   canAccess, classifyRequest, getEffectiveAccessCached, getEffectiveRole, isOrganizationMismatch, toMatrixPermission,
 } from "../access/accessControl";
 
+const hasMatrixOrDirectPerm = (
+  perms: AuthenticatedUser["permissions"],
+  feature: string,
+  action: string
+): boolean => {
+  if (canAccess(perms, feature as any, action as any)) return true;
+  const mapped = toMatrixPermission({ feature: feature as any, action: action as any });
+  return canAccess(perms, mapped.feature, mapped.action);
+};
+
+export const evaluateDynamicRoutePermission = (
+  req: Request,
+  perms: AuthenticatedUser["permissions"]
+): boolean | null => {
+  const path = req.path;
+  if (req.method === "GET" && /^\/api\/(departments|sites)\/[^/]+\/?$/.test(path)) {
+    return hasMatrixOrDirectPerm(perms, "documents", "view") || hasMatrixOrDirectPerm(perms, "templates", "view");
+  }
+  if (req.method === "PUT" && /^\/api\/update_document_content\/[^/]+\/?$/.test(path)) {
+    return hasMatrixOrDirectPerm(perms, "documents", "edit") || hasMatrixOrDirectPerm(perms, "documents", "comment");
+  }
+  if (req.method === "PUT" && /^\/api\/(?:update_template_content|update_content)\/[^/]+\/?$/.test(path)) {
+    return (
+      hasMatrixOrDirectPerm(perms, "templates", "edit") ||
+      hasMatrixOrDirectPerm(perms, "templates", "comment") ||
+      hasMatrixOrDirectPerm(perms, "templates", "review")
+    );
+  }
+  if (req.method === "PUT" && /^\/api\/update_template_metadata\/[^/]+\/?$/.test(path)) {
+    const body = req.body && typeof req.body === "object" ? req.body : null;
+    if (body) {
+      const definedKeys = Object.keys(body).filter((k) => body[k] !== undefined);
+      if (definedKeys.length === 1 && definedKeys[0] === "notes") {
+        return hasMatrixOrDirectPerm(perms, "templates", "comment") || hasMatrixOrDirectPerm(perms, "templates", "review");
+      }
+    }
+  }
+  const isTemplateUpdate = req.method === "PUT" && /^\/api\/update_template\/[^/]+\/?$/.test(path);
+  const isDocumentUpdate = req.method === "PUT" && /^\/api\/update_document\/[^/]+\/?$/.test(path);
+  if (isDocumentUpdate) {
+    const body = req.body && typeof req.body === "object" ? req.body : null;
+    if (body) {
+      const definedKeys = Object.keys(body).filter((k) => body[k] !== undefined);
+      if (definedKeys.length === 1 && definedKeys[0] === "notes") {
+        return hasMatrixOrDirectPerm(perms, "documents", "comment");
+      }
+    }
+  }
+
+  const isTemplateStatus = req.method === "PUT" && /^\/api\/templates\/[^/]+\/status\/?$/.test(path);
+  const isDocStatus =
+    req.method === "PUT" &&
+    (/^\/api\/documents\/[^/]+\/(?:status|workflow-status)\/?$/.test(path) ||
+      /^\/api\/update-document-status\/[^/]+\/?$/.test(path));
+  const isSingleStatusOnlyBody = (() => {
+    if (!isTemplateUpdate && !isDocumentUpdate) return false;
+    const body = req.body && typeof req.body === "object" ? req.body : null;
+    if (!body) return false;
+    const definedKeys = Object.keys(body).filter((k) => body[k] !== undefined);
+    return definedKeys.length === 1 && definedKeys[0] === "status";
+  })();
+  const isDocRestorative = req.method === "PUT" && /^\/api\/restore_document\/[^/]+\/?$/.test(path);
+
+  if (isDocRestorative) {
+    return (
+      hasMatrixOrDirectPerm(perms, "documents", "edit") ||
+      hasMatrixOrDirectPerm(perms, "documents", "delete") ||
+      hasMatrixOrDirectPerm(perms, "documents", "obsolete")
+    );
+  }
+
+  const isArchiveWorkflowStatus = (value: string): boolean =>
+    value === "archive_draft" ||
+    value === "pending_archive_review" ||
+    value === "archive_reviewed" ||
+    value === "pending_archive_approval" ||
+    value === "archived";
+
+  const requestedStatusLower = typeof req.body?.status === "string" ? req.body.status.trim().toLowerCase() : "";
+
+  if (isTemplateStatus || isDocStatus || isSingleStatusOnlyBody || ((isTemplateUpdate || isDocumentUpdate) && isArchiveWorkflowStatus(requestedStatusLower))) {
+    const feature = isTemplateStatus || isTemplateUpdate ? "templates" : "documents";
+    const deleteAction = feature === "templates" ? "delete_draft" : "delete";
+    const targetStatus = requestedStatusLower;
+    if (!targetStatus) return null;
+    if (targetStatus === "published") {
+      return hasMatrixOrDirectPerm(perms, feature, "approve");
+    }
+    if (targetStatus === "draft") {
+      return hasMatrixOrDirectPerm(perms, feature, deleteAction) || hasMatrixOrDirectPerm(perms, feature, "edit");
+    }
+    if (targetStatus === "archive_draft") {
+      return hasMatrixOrDirectPerm(perms, feature, "obsolete") || hasMatrixOrDirectPerm(perms, feature, deleteAction);
+    }
+    if (
+      targetStatus === "pending_archive_review" ||
+      targetStatus === "archive_reviewed" ||
+      targetStatus === "pending_archive_approval" ||
+      targetStatus === "archived"
+    ) {
+      return (
+        hasMatrixOrDirectPerm(perms, feature, "obsolete") ||
+        hasMatrixOrDirectPerm(perms, feature, targetStatus === "archived" ? "approve" : "review")
+      );
+    }
+  }
+
+  return null;
+};
+
 export const authenticateToken = async (req: Request, res: Response, next: NextFunction) => {
   const authHeader = req.headers["authorization"];
   const token = authHeader && authHeader.split(" ")[1];
@@ -106,21 +216,16 @@ export const authenticateToken = async (req: Request, res: Response, next: NextF
     const isRbacSelfRead = req.method === "GET" && (req.path === "/api/rbac/me" || req.path === "/api/rbac/check");
     // Mapped to a permission that the RBAC dashboard matrix can actually switch on / off (see toMatrixPermission).
     const requiredPermission = toMatrixPermission(classifyRequest(req, { id: authenticatedUser.id, email: authenticatedUser.email }));
-    // Consultants (external reviewers) hold no documents.edit, yet their inline comments are saved through the same
-    // document-content route as an author's edits. That one route is opened to them with documents.comment only; the
-    // route handler then keeps just their comments and ignores everything else in the payload (content, suggestions,
-    // header / footer, layout), so a Consultant still can never edit.
-    const isConsultantCommentSave =
-      req.method === "PUT" &&
-      /^\/api\/update_document_content\/[^/]+\/?$/.test(req.path) &&
-      authenticatedUser.accessLevel?.key === "consultant" &&
-      canAccess(authenticatedUser.permissions, "documents", "comment");
+    const dynamicDecision = evaluateDynamicRoutePermission(req, authenticatedUser.permissions);
+    const hasRoutePermission =
+      dynamicDecision !== null
+        ? dynamicDecision
+        : canAccess(authenticatedUser.permissions, requiredPermission.feature, requiredPermission.action);
     if (
       !isRbacSelfRead &&
       !requiredPermission.openToAnyUser &&
       !authenticatedUser.isSuperAdmin &&
-      !isConsultantCommentSave &&
-      !canAccess(authenticatedUser.permissions, requiredPermission.feature, requiredPermission.action)
+      !hasRoutePermission
     ) {
       return res.status(403).json({
         error: "Access denied: permission required",

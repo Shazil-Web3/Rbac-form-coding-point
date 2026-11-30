@@ -9,6 +9,7 @@ import React, { useState, useEffect } from 'react';
 import ViewToggle from './ViewToggle';
 import type { DashboardViewMode } from './ViewToggle';
 import type { AuthUser } from '../../../types';
+import { getActiveRbacKey } from '../../shared/scopedRoles';
 
 interface FilterBarProps {
   currentUser?: AuthUser | null;
@@ -305,18 +306,22 @@ export default function FilterBar({
           >
             Clear
           </button>
-          {showReadOnlyToggle && (
-            <label className={`flex items-center gap-2 text-xs text-on-surface font-bold select-none ml-2 ${currentUser?.role === 'viewer' ? 'cursor-not-allowed opacity-50' : 'cursor-pointer'}`}>
-              <input
-                type="checkbox"
-                checked={viewAllReadOnly}
-                disabled={currentUser?.role === 'viewer'}
-                onChange={(e) => onViewAllReadOnlyChange(e.target.checked)}
-                className="w-4 h-4 text-blue-600 bg-surface-container-lowest border-outline-variant rounded focus:ring-blue-600 cursor-pointer disabled:cursor-not-allowed"
-              />
-              <span>View all</span>
-            </label>
-          )}
+          {showReadOnlyToggle && (() => {
+            const activeRoleKey = getActiveRbacKey(currentUser);
+            const isViewOnlyRole = activeRoleKey === 'view_only' || activeRoleKey === 'temporary_view';
+            return (
+              <label className={`flex items-center gap-2 text-xs text-on-surface font-bold select-none ml-2 ${isViewOnlyRole ? 'cursor-not-allowed opacity-50' : 'cursor-pointer'}`}>
+                <input
+                  type="checkbox"
+                  checked={viewAllReadOnly}
+                  disabled={isViewOnlyRole}
+                  onChange={(e) => onViewAllReadOnlyChange(e.target.checked)}
+                  className="w-4 h-4 text-blue-600 bg-surface-container-lowest border-outline-variant rounded focus:ring-blue-600 cursor-pointer disabled:cursor-not-allowed"
+                />
+                <span>View all</span>
+              </label>
+            );
+          })()}
         </div>
       </div>
 

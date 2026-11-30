@@ -11,6 +11,15 @@ import React from 'react';
 import { formatId, getDisplayCategory, getMockedDueDate, getInlineDueDateInfo, getReceivedAt } from '../../../../pages/new/Hub/utils/dashboardUtils';
 import { useAuth } from '../../../../utils/authService';
 import { getActiveRbacKey } from '../../../shared/scopedRoles';
+import {
+  canViewEntity,
+  canCreateEntity,
+  canEditEntity,
+  canApproveEntity,
+  canDeleteOrPullBackEntity,
+  canObsoleteEntity,
+  isAdminActor,
+} from '../../../../utils/permissions';
 import type { AuthUser } from '../../../../types';
 import type { PreviewActionHandler, PreviewItem, PreviewStage } from './previewTypes';
 import ProgressToggle from '../../../../pages/new/Hub/components/ProgressToggle';
@@ -74,44 +83,49 @@ interface ActionButtonProps {
 
 function ActionButton({ stage, item, isDocument, onEdit, onAction, isAuthor, isReviewerOrApprover, currentUser }: ActionButtonProps) {
   const statusLower = String(item.status || '').toLowerCase();
-  console.log('isAuthor', isAuthor)
-  console.log('isReviewerOrApprover', isReviewerOrApprover)
-  console.log('currentUser?.role', currentUser?.role)
-  console.log('stage', stage)
-  console.log('isDocument', isDocument)
+  const isTemplate = !isDocument;
+  const canView = canViewEntity(currentUser, isTemplate);
+  const canCreateDoc = canCreateEntity(currentUser, 'document');
+  const canCreateDocOrItem = canCreateEntity(currentUser, isTemplate);
+  const canEdit = canEditEntity(currentUser, isTemplate);
+  const canApprove = canApproveEntity(currentUser, isTemplate);
+  const canDeleteOrPullBack = canDeleteOrPullBackEntity(currentUser, isTemplate);
+  const canObsolete = canObsoleteEntity(currentUser, isTemplate);
 
-  if (currentUser?.role === 'viewer') {
-    return (
-      <button
-        onClick={() => onEdit(item)}
-        className="w-full border border-blue-700 text-blue-700 bg-white hover:bg-blue-700/5 font-bold h-11 px-6 rounded-xl flex items-center justify-center gap-2 transition-colors shadow-sm text-sm"
-      >
-        <span className="material-symbols-outlined text-[18px]">visibility</span>
-        <span>View Full File</span>
-      </button>
-    );
-  }
+  const viewOnlyButton = (label = 'View Full File') => (
+    <button
+      onClick={() => onEdit(item)}
+      disabled={!canView}
+      className="w-full border border-blue-700 text-blue-700 bg-white hover:bg-blue-700/5 font-bold h-11 px-6 rounded-xl flex items-center justify-center gap-2 transition-colors shadow-sm text-sm disabled:opacity-40"
+    >
+      <span className="material-symbols-outlined text-[18px]">visibility</span>
+      <span>{label}</span>
+    </button>
+  );
 
   if (stage === 'draft') {
-    if (!isAuthor) {
-      return (
+    if (statusLower === 'archive_draft') {
+      if (isAuthor && canObsolete) {
+        return (
+          <button
+            onClick={() => onEdit(item)}
+            className="w-full bg-amber-600 hover:bg-amber-700 text-white font-bold h-11 px-6 rounded-xl flex items-center justify-center gap-2 transition-colors shadow-sm text-sm"
+          >
+            <span className="material-symbols-outlined text-[18px]">inventory_2</span>
+            <span>Edit Archive Draft</span>
+          </button>
+        );
+      }
+      return canView ? viewOnlyButton() : null;
+    }
+    if (!isAuthor || !canEdit) {
+      return canView ? viewOnlyButton() : (
         <button
           disabled
           className="w-full bg-zinc-100 text-zinc-400 font-bold h-11 px-6 rounded-xl flex items-center justify-center gap-2 cursor-not-allowed border border-zinc-200 text-sm"
         >
           <span className="material-symbols-outlined text-[18px]">visibility</span>
-          <span>Read Only (Non-Author)</span>
-        </button>
-      );
-    }
-    if (statusLower === 'archive_draft') {
-      return (
-        <button
-          onClick={() => onEdit(item)}
-          className="w-full bg-amber-600 hover:bg-amber-700 text-white font-bold h-11 px-6 rounded-xl flex items-center justify-center gap-2 transition-colors shadow-sm text-sm"
-        >
-          <span className="material-symbols-outlined text-[18px]">inventory_2</span>
-          <span>Edit Archive Draft</span>
+          <span>Read Only</span>
         </button>
       );
     }
@@ -128,21 +142,22 @@ function ActionButton({ stage, item, isDocument, onEdit, onAction, isAuthor, isR
 
   if (stage === 'in_progress') {
     if (statusLower === 'archive_reviewed') {
-      return (
-        <button
-          onClick={() => onEdit(item)}
-          className="w-full bg-amber-600 hover:bg-amber-700 text-white font-bold h-11 px-6 rounded-xl flex items-center justify-center gap-2 transition-colors shadow-sm text-sm"
-        >
-          <span className="material-symbols-outlined text-[18px]">inventory_2</span>
-          <span>Submit for Archive Approval</span>
-        </button>
-      );
+      if (isAuthor && canObsolete) {
+        return (
+          <button
+            onClick={() => onEdit(item)}
+            className="w-full bg-amber-600 hover:bg-amber-700 text-white font-bold h-11 px-6 rounded-xl flex items-center justify-center gap-2 transition-colors shadow-sm text-sm"
+          >
+            <span className="material-symbols-outlined text-[18px]">inventory_2</span>
+            <span>Submit for Archive Approval</span>
+          </button>
+        );
+      }
+      return canView ? viewOnlyButton() : null;
     }
-    // If status is approved, author gets Publish and Revert to Draft buttons
     if (statusLower === 'approved') {
-      // Client rule: only an Admin / Super Admin publishes; the author and approvers do not.
-      const canPublish = currentUser?.isSuperAdmin === true || ['org_admin', 'super_admin', 'admin'].includes(getActiveRbacKey(currentUser));
-      if (isAuthor) {
+      const canPublish = isAdminActor(currentUser) && canApprove;
+      if (isAuthor && (canPublish || canDeleteOrPullBack)) {
         return (
           <div className="space-y-2 w-full">
             {canPublish && (
@@ -154,13 +169,15 @@ function ActionButton({ stage, item, isDocument, onEdit, onAction, isAuthor, isR
               <span>Publish</span>
             </button>
             )}
+            {canDeleteOrPullBack && (
             <button
               onClick={() => onAction('revert', item.id, item.itemType)}
               className="w-full border border-outline-variant bg-surface hover:bg-surface-container-high text-on-surface font-bold h-11 px-6 rounded-xl flex items-center justify-center gap-2 transition-colors shadow-sm text-sm"
             >
               <span className="material-symbols-outlined text-[18px]">undo</span>
-              <span>Revert to Draft</span>
+              <span>Pull Back to Draft</span>
             </button>
+            )}
           </div>
         );
       }
@@ -194,38 +211,65 @@ function ActionButton({ stage, item, isDocument, onEdit, onAction, isAuthor, isR
     }
 
     // Default view button for non-reviewer/non-approver
-    return (
-      <button
-        onClick={() => onEdit(item)}
-        className="w-full border border-blue-700 text-blue-700 bg-white hover:bg-blue-700/5 font-bold h-11 px-6 rounded-xl flex items-center justify-center gap-2 transition-colors shadow-sm text-sm"
-      >
-        <span className="material-symbols-outlined text-[18px]">visibility</span>
-        <span>View Full File</span>
-      </button>
-    );
+    return canView ? viewOnlyButton() : null;
   }
 
   if (stage === 'published') {
+    const activeRoleKey = getActiveRbacKey(currentUser);
+    const isScopedExternal = activeRoleKey === 'temporary_view' || activeRoleKey === 'consultant';
+    const showArchiveBtn = canObsolete && !isScopedExternal;
     if (!isDocument) {
+      if (canCreateDoc || showArchiveBtn) {
+        return (
+          <div className="space-y-2 w-full">
+            {canCreateDoc && (
+              <button
+                onClick={() => onAction('use', item.id, item.itemType)}
+                className="w-full bg-blue-700 hover:bg-blue-800 text-white font-bold h-11 px-6 rounded-xl flex items-center justify-center gap-2 transition-colors shadow-sm text-sm"
+              >
+                <span className="material-symbols-outlined text-[18px]">post_add</span>
+                <span>Instantiate Document</span>
+              </button>
+            )}
+            {showArchiveBtn && (
+              <button
+                onClick={() => onAction('archive', item.id, item.itemType)}
+                className="w-full border border-red-200 bg-red-50 hover:bg-red-100 text-red-700 font-bold h-11 px-6 rounded-xl flex items-center justify-center gap-2 transition-colors shadow-sm text-sm"
+              >
+                <span className="material-symbols-outlined text-[18px]">archive</span>
+                <span>Archive Template</span>
+              </button>
+            )}
+          </div>
+        );
+      }
+      return canView ? viewOnlyButton() : null;
+    }
+    if (canCreateDocOrItem || showArchiveBtn) {
       return (
-        <button
-          onClick={() => onAction('use', item.id, item.itemType)}
-          className="w-full bg-blue-700 hover:bg-blue-800 text-white font-bold h-11 px-6 rounded-xl flex items-center justify-center gap-2 transition-colors shadow-sm text-sm"
-        >
-          <span className="material-symbols-outlined text-[18px]">post_add</span>
-          <span>Instantiate Document</span>
-        </button>
+        <div className="space-y-2 w-full">
+          {canCreateDocOrItem && (
+            <button
+              onClick={() => onEdit(item)}
+              className="w-full bg-blue-700 hover:bg-blue-800 text-white font-bold h-11 px-6 rounded-xl flex items-center justify-center gap-2 transition-colors shadow-sm text-sm"
+            >
+              <span className="material-symbols-outlined text-[18px]">edit_document</span>
+              <span>Create Revision</span>
+            </button>
+          )}
+          {showArchiveBtn && (
+            <button
+              onClick={() => onAction('archive', item.id, item.itemType)}
+              className="w-full border border-red-200 bg-red-50 hover:bg-red-100 text-red-700 font-bold h-11 px-6 rounded-xl flex items-center justify-center gap-2 transition-colors shadow-sm text-sm"
+            >
+              <span className="material-symbols-outlined text-[18px]">archive</span>
+              <span>Archive Document</span>
+            </button>
+          )}
+        </div>
       );
     }
-    return (
-      <button
-        onClick={() => onEdit(item)}
-        className="w-full bg-blue-700 hover:bg-blue-800 text-white font-bold h-11 px-6 rounded-xl flex items-center justify-center gap-2 transition-colors shadow-sm text-sm"
-      >
-        <span className="material-symbols-outlined text-[18px]">edit_document</span>
-        <span>Create Revision</span>
-      </button>
-    );
+    return canView ? viewOnlyButton() : null;
   }
 
   if (stage === 'archived') {
@@ -251,7 +295,7 @@ function ActionButton({ stage, item, isDocument, onEdit, onAction, isAuthor, isR
           </div>
         );
       }
-      if (isAuthor || currentUser?.role === 'admin') {
+      if (isAuthor && (canObsolete || canDeleteOrPullBack)) {
         return (
           <button
             onClick={() => onAction('cancel_archive_request', item.id, item.itemType)}
@@ -265,15 +309,18 @@ function ActionButton({ stage, item, isDocument, onEdit, onAction, isAuthor, isR
       return null;
     }
 
-    return (
-      <button
-        onClick={() => onAction('restore', item.id, item.itemType)}
-        className="w-full border border-outline-variant bg-surface hover:bg-surface-container-high text-on-surface font-bold h-11 px-6 rounded-xl flex items-center justify-center gap-2 transition-colors shadow-sm text-sm"
-      >
-        <span className="material-symbols-outlined text-[18px]">restore</span>
-        <span>Restore to Draft</span>
-      </button>
-    );
+    if (canObsolete || canEdit) {
+      return (
+        <button
+          onClick={() => onAction('restore', item.id, item.itemType)}
+          className="w-full border border-outline-variant bg-surface hover:bg-surface-container-high text-on-surface font-bold h-11 px-6 rounded-xl flex items-center justify-center gap-2 transition-colors shadow-sm text-sm"
+        >
+          <span className="material-symbols-outlined text-[18px]">restore</span>
+          <span>Restore to Draft</span>
+        </button>
+      );
+    }
+    return canView ? viewOnlyButton() : null;
   }
 
   return null;
@@ -291,7 +338,7 @@ interface PreviewLeftPaneProps {
 
 export default function PreviewLeftPane({ item, stage, onEdit, onAction, onProgressChange, isReviewerOrApprover }: PreviewLeftPaneProps) {
   const { user } = useAuth();
-  const isAuthor = user ? (Number(item.created_by) === Number(user.id) || user.role === 'admin') : false;
+  const isAuthor = user ? (Number(item.created_by) === Number(user.id) || isAdminActor(user)) : false;
 
   const isDocument = item.itemType !== 'template';
   formatId(item.id, item.itemType);
@@ -349,7 +396,10 @@ export default function PreviewLeftPane({ item, stage, onEdit, onAction, onProgr
             <ProgressToggle
               value={progress}
               onChange={(newVal) => onProgressChange && onProgressChange(item.id, newVal)}
-              canEdit={user?.role === 'admin' || user?.role === 'project_manager' || Number(user?.id) === Number(item.created_by)}
+              canEdit={
+                canEditEntity(user, !isDocument) &&
+                (isAdminActor(user) || Number(user?.id) === Number(item.created_by))
+              }
             />
           </div>
         )}

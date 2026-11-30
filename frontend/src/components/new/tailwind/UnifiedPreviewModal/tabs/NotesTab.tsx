@@ -9,6 +9,8 @@ import React, { useState, useEffect } from 'react';
 import { getDocumentNotes, createDocumentNote } from '../../../../../api/documents';
 import { getTemplateNotes, createTemplateNote } from '../../../../../api/templates';
 import { successAlert, errorAlert } from '../../../../../utils/alerts';
+import { useAuth } from '../../../../../utils/authService';
+import { canCommentEntity } from '../../../../../utils/permissions';
 import type { PreviewItem } from '../previewTypes';
 
 /** A note shown in the Notes tab. */
@@ -26,6 +28,10 @@ interface NotesTabProps {
 }
 
 export default function NotesTab({ item, isDocument }: NotesTabProps) {
+  const { user } = useAuth();
+  const statusLower = String(item?.status || '').toLowerCase();
+  const isArchived = statusLower === 'archived' || statusLower === 'old';
+  const canAddNote = !isArchived && canCommentEntity(user, isDocument === false);
   const [notesList, setNotesList] = useState<PreviewNote[]>([]);
   const [newNote, setNewNote] = useState('');
   const [loading, setLoading] = useState(true);
@@ -162,6 +168,7 @@ export default function NotesTab({ item, isDocument }: NotesTabProps) {
       </div>
 
       {/* Note Input Field */}
+      {canAddNote && (
       <div className="space-y-3 pt-3 border-t border-outline-variant/20 shrink-0">
         <textarea
           value={newNote}
@@ -185,6 +192,7 @@ export default function NotesTab({ item, isDocument }: NotesTabProps) {
           </button>
         </div>
       </div>
+      )}
     </div>
   );
 }

@@ -5,6 +5,7 @@ import { CheckOutlined, CloseCircleOutlined } from '@ant-design/icons';
 import type { AuthUser } from '../../../types';
 import type { PreviewItem } from '../../new/tailwind/UnifiedPreviewModal/previewTypes';
 import type { PreviewApprover } from '../previewItemTypes';
+import { canApproveEntity, canReviewEntity } from '../../../utils/permissions';
 
 /** Which side of the workflow the current user is on, and their own entry in it. */
 interface CurrentUserWorkflowRole {
@@ -27,6 +28,8 @@ interface TemplateApproversBarProps {
   actionsOnly?: boolean;
   /** Only draw the names and statuses, without buttons. */
   namesOnly?: boolean;
+  /** Whether the previewed item is a document (defaults from !parsedTemplate?.document_id). */
+  isDocument?: boolean;
 }
 
 /** Row of reviewers / approvers with their status, plus the current user's action buttons. */
@@ -41,7 +44,8 @@ const TemplateApproversBar = ({
   isApproving,
   isRejecting,
   actionsOnly = false,
-  namesOnly = false
+  namesOnly = false,
+  isDocument
 }: TemplateApproversBarProps) => {
   const safeTemplate = parsedTemplate || {};
 
@@ -155,6 +159,11 @@ const TemplateApproversBar = ({
     }
   };
 
+  const isTemplate = isDocument !== undefined ? !isDocument : !parsedTemplate?.document_id;
+  const canReview = canReviewEntity(currentUser, isTemplate);
+  const canApprove = canApproveEntity(currentUser, isTemplate);
+  const canReject = canApprove || canReview;
+
   if (actionsOnly) {
     if (!currentUser?.email) return null;
     const roleObj = getCurrentUserRole();
@@ -166,6 +175,7 @@ const TemplateApproversBar = ({
     if (userStatus !== 'pending') return null;
 
     if (role === 'reviewer') {
+      if (!canReview) return null;
       return (
         <Button
           type="primary"
@@ -179,6 +189,7 @@ const TemplateApproversBar = ({
         </Button>
       );
     } else if (role === 'approver') {
+      if (!canApprove && !canReject) return null;
       const isActive = isApproverStageActive();
       const approveStyle = isActive 
         ? { backgroundColor: '#52c41a', borderColor: '#52c41a', fontSize: '11px', height: '24px', padding: '0 8px' }
@@ -189,26 +200,30 @@ const TemplateApproversBar = ({
         
       return (
         <Space size={4}>
-          <Button
-            type={isActive ? "primary" : "default"}
-            icon={<CheckOutlined />}
-            loading={isApproving}
-            onClick={handleApproveClick}
-            size="small"
-            style={approveStyle}
-          >
-            {parsedTemplate?.status === 'pending_archive_approval' ? 'Approve Archive' : 'Approve'}
-          </Button>
-          <Button
-            danger={isActive}
-            icon={<CloseCircleOutlined />}
-            loading={isRejecting}
-            onClick={handleRejectClick}
-            size="small"
-            style={rejectStyle}
-          >
-            {parsedTemplate?.status === 'pending_archive_approval' ? 'Decline Archive' : 'Reject'}
-          </Button>
+          {canApprove && (
+            <Button
+              type={isActive ? "primary" : "default"}
+              icon={<CheckOutlined />}
+              loading={isApproving}
+              onClick={handleApproveClick}
+              size="small"
+              style={approveStyle}
+            >
+              {parsedTemplate?.status === 'pending_archive_approval' ? 'Approve Archive' : 'Approve'}
+            </Button>
+          )}
+          {canReject && (
+            <Button
+              danger={isActive}
+              icon={<CloseCircleOutlined />}
+              loading={isRejecting}
+              onClick={handleRejectClick}
+              size="small"
+              style={rejectStyle}
+            >
+              {parsedTemplate?.status === 'pending_archive_approval' ? 'Decline Archive' : 'Reject'}
+            </Button>
+          )}
         </Space>
       );
     }
@@ -268,7 +283,7 @@ const TemplateApproversBar = ({
               const { role } = currentUserRole;
               
               if (!isDraftState && userStatus === 'pending') {
-                if (role === 'reviewer') {
+                if (role === 'reviewer' && canReview) {
                   return (
                     <Button
                       type="primary"
@@ -281,7 +296,7 @@ const TemplateApproversBar = ({
                       Mark as Reviewed
                     </Button>
                   );
-                } else if (role === 'approver') {
+                } else if (role === 'approver' && (canApprove || canReject)) {
                   const isActive = isApproverStageActive();
                   const approveStyle = isActive 
                     ? { backgroundColor: '#52c41a', borderColor: '#52c41a', fontSize: '11px', height: '24px', padding: '0 8px' }
@@ -292,26 +307,30 @@ const TemplateApproversBar = ({
                     
                   return (
                     <Space size={4}>
-                      <Button
-                        type={isActive ? "primary" : "default"}
-                        icon={<CheckOutlined />}
-                        loading={isApproving}
-                        onClick={handleApproveClick}
-                        size="small"
-                        style={approveStyle}
-                      >
-                        Approve
-                      </Button>
-                      <Button
-                        danger={isActive}
-                        icon={<CloseCircleOutlined />}
-                        loading={isRejecting}
-                        onClick={handleRejectClick}
-                        size="small"
-                        style={rejectStyle}
-                      >
-                        Reject
-                      </Button>
+                      {canApprove && (
+                        <Button
+                          type={isActive ? "primary" : "default"}
+                          icon={<CheckOutlined />}
+                          loading={isApproving}
+                          onClick={handleApproveClick}
+                          size="small"
+                          style={approveStyle}
+                        >
+                          Approve
+                        </Button>
+                      )}
+                      {canReject && (
+                        <Button
+                          danger={isActive}
+                          icon={<CloseCircleOutlined />}
+                          loading={isRejecting}
+                          onClick={handleRejectClick}
+                          size="small"
+                          style={rejectStyle}
+                        >
+                          Reject
+                        </Button>
+                      )}
                     </Space>
                   );
                 }

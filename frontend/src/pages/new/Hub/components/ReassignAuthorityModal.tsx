@@ -46,17 +46,14 @@ export default function ReassignAuthorityModal({
   }, [visible, targetUser?.id, targetUser?.userId, targetUser?.email, initialAssignee]);
 
   const currentUserId = currentUser?.id ?? currentUser?.userId;
-  const isOwner = currentUserId !== undefined && item?.created_by !== undefined && (
-    String(currentUserId) === String(item.created_by)
-  );
-  // Old: const isAdmin = currentUser?.role === 'admin' || currentUser?.role === 'project_manager';
-  const isAdmin = hasPermission(currentUser, 'tasks.reassign_others');
-  // The assigned reviewer/approver may hand their own task over (but not somebody else's).
+  const canReassignOthers = hasPermission(currentUser, 'tasks.reassign_others');
+  const canReassignOwn = hasPermission(currentUser, 'tasks.reassign_own');
+  // The assigned reviewer/approver may hand their own task over (only when tasks.reassign_own is enabled).
   const currentUserEmail = (currentUser?.email || '').toLowerCase();
   const isSelf = (currentUserId !== undefined && String(targetUser?.userId ?? targetUser?.id) === String(currentUserId)) ||
     Boolean(currentUserEmail && targetUser?.email && currentUserEmail === targetUser.email.toLowerCase());
 
-  if (!visible || !targetUser || !item || (!isAdmin && !isOwner && !isSelf)) return null;
+  if (!visible || !targetUser || !item || (isSelf ? !canReassignOwn : !canReassignOthers)) return null;
 
   const isDoc = item.itemType === 'document' || Boolean(item.document_id);
   const itemTypeLabel = isDoc ? 'Document' : 'Template';

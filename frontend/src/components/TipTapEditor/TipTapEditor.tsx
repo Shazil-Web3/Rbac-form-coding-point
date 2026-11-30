@@ -131,6 +131,8 @@ export interface TipTapEditorProps {
   initialContent?: Record<string, any> | null;
   onContentChange?: (content: Record<string, any>) => void;
   readOnly?: boolean;
+  /** Whether the current user may add/resolve/reply to comments; defaults to !contentReadOnly when omitted. */
+  canComment?: boolean;
   user?: EditorUser | null;
   userRole?: string;
   documentTitle?: string;
@@ -168,6 +170,7 @@ const TipTapEditor = ({
   initialContent,
   onContentChange,
   readOnly = false,
+  canComment: canCommentProp,
   user,
   userRole,
   documentTitle,
@@ -202,6 +205,10 @@ const TipTapEditor = ({
   const isPreviewMode = mode === 'preview';
   // The text itself cannot be edited when the page is read-only or the document is in approval.
   const contentReadOnly = readOnly || isApprovalState;
+  const canEditContent = !contentReadOnly;
+  const effectiveCanComment = canCommentProp !== undefined
+    ? Boolean(canCommentProp && !hideCommentRail && !isApprovalState)
+    : !contentReadOnly;
   // Header / footer have their own lock (the old preview exempts them in approval state).
   const headerFooterReadOnly = readOnly || lockHeaderEditing;
   // Typed text is underlined and deleted text struck through for reviewers (old: non-draft preview pages).
@@ -224,6 +231,7 @@ const TipTapEditor = ({
   // Latest references (edited in the References tab) and user, read when changes are flushed.
   const referencesRef = useRef(referencesProp || (initialContent && initialContent.references));
   const userRef = useRef(user);
+  const contentReadOnlyRef = useRef(contentReadOnly);
   const commentsRef = useRef(commentsProp || (initialContent && initialContent.comments));
   const hostRef = useRef<HTMLDivElement>(null);
   const headerFooterRef = useRef({});
@@ -231,6 +239,7 @@ const TipTapEditor = ({
   useEffect(() => {
     referencesRef.current = referencesProp || (initialContent && initialContent.references);
     userRef.current = user;
+    contentReadOnlyRef.current = contentReadOnly;
   });
 
   // Changes reach the parent debounced: calling getHTML() and the parent's setState on every
@@ -283,7 +292,7 @@ const TipTapEditor = ({
     const tplId = templateId;
     const currentUser = userRef.current;
 
-    if (isRemoteUpdateRef.current) return;
+    if (isRemoteUpdateRef.current || contentReadOnlyRef.current) return;
     lastSentHtmlRef.current = html;
     recentSentHtmlRef.current.push(html);
     if (recentSentHtmlRef.current.length > 20) recentSentHtmlRef.current.shift();
@@ -327,7 +336,7 @@ const TipTapEditor = ({
     },
     onUpdate: ({ editor: ed }: { editor: TTEditor }) => {
       // A remote setContent() must never bounce back as a new local edit.
-      if (isRemoteUpdateRef.current) return;
+      if (isRemoteUpdateRef.current || contentReadOnlyRef.current) return;
       lastLocalTypingRef.current = Date.now();
       dirtyRef.current = true;
       pendingEditorRef.current = ed;
@@ -417,7 +426,9 @@ const TipTapEditor = ({
     enableReplies: isPreviewMode,
     // preview pages: the parent page handles the sockets, as in the old PreviewEditor
     socketEnabled: !isPreviewMode,
-    pillEnabled: !contentReadOnly
+    pillEnabled: canEditContent || effectiveCanComment,
+    canComment: effectiveCanComment,
+    canEditContent
   });
 
   // The comment system's list is the truth: it follows the parent's props (also when the saved comments arrive AFTER the

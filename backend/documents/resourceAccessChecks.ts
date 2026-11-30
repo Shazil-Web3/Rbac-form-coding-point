@@ -168,6 +168,11 @@ export async function assertUserDocumentAccess(
 
   // Deleting needs to be the author (creator or an active author grant), an admin, or a super admin.
   // Legacy admins already returned true above; here the RBAC grants are honored too.
+  if (requiredAction === "obsolete") {
+    if (activeRoleKeys.includes("super_admin") || activeRoleKeys.includes("org_admin") || isCreator) return true;
+    return !activeRoleKeys.includes("tech_support");
+  }
+
   if (requiredAction === "delete" || requiredAction === "author_only") {
     if (isCreator || userPerms.includes("author")) return true;
     if (activeRoleKeys.includes("org_admin") || activeRoleKeys.includes("super_admin")) return true;
@@ -247,6 +252,10 @@ export async function assertUserTemplateAccess(
 
   const isCreator = String(template.created_by) === String(userId);
   const isAdmin = user.role === "admin";
+
+  if (requiredAction === "obsolete") {
+    return !templateRoleKeys.includes("tech_support") || templateRoleKeys.includes("super_admin");
+  }
 
   if (requiredAction === "delete") {
     if (isCreator || isAdmin) return true;

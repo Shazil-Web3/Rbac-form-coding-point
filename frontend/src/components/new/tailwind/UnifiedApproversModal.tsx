@@ -141,8 +141,21 @@ export default function UnifiedApproversModal({
     if (effectiveApproverType === 'review') {
       return u.status !== 'inactive';
     } else {
-      const isApprover = u.template_approver === 'yes' || u.role === 'approver' || u.role === 'admin' || u.role === 'superadmin';
-      const hasDesignated = (users || []).some(user => user.template_approver === 'yes' || user.role === 'approver');
+      const roleKey = String((u as { accessLevel?: { key?: string } })?.accessLevel?.key || u.role || '').toLowerCase();
+      const perms = (u as { permissions?: string[] })?.permissions;
+      const hasApprovePerm = Array.isArray(perms) && (perms.includes('templates.approve') || perms.includes('documents.approve'));
+      const isApprover = u.template_approver === 'yes' ||
+        hasApprovePerm ||
+        roleKey === 'approver' ||
+        roleKey === 'approver_reviewer' ||
+        roleKey === 'admin' ||
+        roleKey === 'org_admin' ||
+        roleKey === 'superadmin' ||
+        roleKey === 'super_admin';
+      const hasDesignated = (users || []).some(user => {
+        const rk = String((user as { accessLevel?: { key?: string } })?.accessLevel?.key || user.role || '').toLowerCase();
+        return user.template_approver === 'yes' || rk === 'approver' || rk === 'approver_reviewer';
+      });
       return hasDesignated ? isApprover : u.status !== 'inactive';
     }
   });

@@ -12,7 +12,8 @@ const RailCardComponent = ({ item, system, composerTextareaRef }: { item: any; s
     setActiveReplyId, replyText, setReplyText, replyComment, replySuggestedEdit,
     deleteReply,
     approveSuggestedEdit, declineSuggestedEdit,
-    canApproveOrRejectItem, activeItemId
+    canApproveOrRejectItem, activeItemId,
+    canComment = true
   } = system;
 
   const data = item?.data;
@@ -165,7 +166,7 @@ const RailCardComponent = ({ item, system, composerTextareaRef }: { item: any; s
           <i className="bi bi-chevron-up"></i>
         </button>
       )}
-      {user?.id === data.userId && !isHistoryItem && (
+      {canComment && user?.id === data.userId && !isHistoryItem && (
         <button
           type="button"
           className="btn btn-sm btn-outline-danger float-end"
@@ -206,7 +207,7 @@ const RailCardComponent = ({ item, system, composerTextareaRef }: { item: any; s
         </div>
       )}
 
-      {((enableReplies && !isOwnSuggestion) || (isComment && canApproveOrRejectItem(data))) && !isHistoryItem && (
+      {canComment && ((enableReplies && !isOwnSuggestion) || (isComment && canApproveOrRejectItem(data))) && !isHistoryItem && (
         <div className="comment-actions">
           {enableReplies && !isOwnSuggestion && (
             <button type="button" onClick={(e) => { e.stopPropagation(); toggleReply(data.id); }}>
@@ -263,7 +264,7 @@ const RailCardComponent = ({ item, system, composerTextareaRef }: { item: any; s
               <div style={{ flex: 1, paddingRight: '8px' }}>
                 <strong>{r.user}:</strong> {r.text}
               </div>
-              {(user?.id === r.userId || user?.email === r.userEmail) && (
+              {canComment && (user?.id === r.userId || user?.email === r.userEmail) && (
                 <button
                   type="button"
                   className="btn btn-link btn-sm text-danger p-0"

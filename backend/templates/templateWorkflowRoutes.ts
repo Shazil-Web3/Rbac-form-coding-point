@@ -7,6 +7,7 @@ import type { NextFunction, Request, Response } from "express";
 import type { ServerDependencies } from "../types/serverDependencies";
 import { assertUserTemplateAccess } from "../documents/resourceAccessChecks";
 import { userHasPermission } from "../access/accessControl";
+import { checkStatusTransitionPermission, requiredResourceActionForTransition } from "../access/statusTransitionPermissions";
 import { cleanContentForAI } from "./aiContentCleaner";
 import { resetWorkflowState, retireParentTemplatesToArchived } from "../documents/workflowStatusHelpers";
 import type { StoredWorkflow } from "../types/approvalWorkflow";
@@ -648,17 +649,17 @@ app.put('/api/templates/:templateId/reassign', authenticateToken, refuseWhenArch
     }
 
     const tRow = tResult[0];
-    const isAuthor = String(tRow.created_by) === String(authUserId);
-    // Old: const isAdmin = req.user?.role === 'admin' || req.user?.role === 'project_manager';
-    // Now: anyone holding tasks.reassign_others (RBAC) may reassign other people's review / approval.
-    const isAdmin = userHasPermission(req.user, 'tasks.reassign_others');
+    const canReassignOthers = userHasPermission(req.user, 'tasks.reassign_others');
+    const canReassignOwn = userHasPermission(req.user, 'tasks.reassign_own');
     const requestedTargetEmail = req.body.targetEmail;
     // The assigned reviewer / approver may hand their own task over to someone else.
     const isSelf = (currentUserId && String(currentUserId) === String(authUserId)) ||
       Boolean(requestedTargetEmail && req.user?.email && String(requestedTargetEmail).toLowerCase() === String(req.user.email).toLowerCase());
-    // Only the template owner, an admin, or the assigned reviewer/approver themself can reassign
-    if (!isAuthor && !isAdmin && !isSelf) {
-      return res.status(403).json({ success: false, error: 'Unauthorized. Only the template owner, an admin, or the assigned reviewer can reassign.' });
+    if (isSelf ? !canReassignOwn : !canReassignOthers) {
+      return res.status(403).json({
+        success: false,
+        error: isSelf ? 'Forbidden: Missing tasks.reassign_own permission' : 'Forbidden: Missing tasks.reassign_others permission'
+      });
     }
 
     let workflow: StoredWorkflow = { reviewers: [], approvers: [] };
@@ -762,34 +763,31 @@ app.put('/api/templates/:id/status', authenticateToken, async (req: Request, res
       });
     }
 
-    const isAuthorized = await assertUserTemplateAccess(id, userId, pool, 'edit');
+    // State rule (same as the UI): publish only from approved, archive only from published, etc.
+    const [guardRows] = await pool.query('SELECT status FROM templates WHERE id = ?', [id]);
+    if (!guardRows || guardRows.length === 0) {
+      return res.status(404).json({ success: false, message: 'Template not found' });
+    }
+    const currentStatus = guardRows[0].status;
+    if (!isStatusTransitionAllowed(currentStatus, status)) {
+      return res.status(403).json({ success: false, message: transitionDeniedMessage(currentStatus, status) });
+    }
+
+    const permCheck = checkStatusTransitionPermission(req.user, 'template', currentStatus, status);
+    if (!permCheck.allowed) {
+      return res.status(403).json({
+        success: false,
+        message: permCheck.message,
+        error: permCheck.message
+      });
+    }
+
+    const requiredAccess = requiredResourceActionForTransition(currentStatus, status, 'edit');
+    const isAuthorized = await assertUserTemplateAccess(id, userId, pool, requiredAccess);
     if (!isAuthorized) {
       return res.status(403).json({
         success: false,
         message: 'Access denied'
-      });
-    }
-
-    // State rule (same as the UI): publish only from approved, archive only from published, etc.
-    const [guardRows] = await pool.query('SELECT status FROM templates WHERE id = ?', [id]);
-    if (guardRows?.length && !isStatusTransitionAllowed(guardRows[0].status, status)) {
-      return res.status(403).json({ success: false, message: transitionDeniedMessage(guardRows[0].status, status) });
-    }
-
-    // Old check: only role 'admin' could publish. Now publishing needs the templates.approve permission (RBAC).
-    // if (status === 'published' && req.user?.role !== 'admin') {
-    if (status === 'published' && !userHasPermission(req.user, 'templates.approve')) {
-      return res.status(403).json({
-        success: false,
-        message: 'Access denied: your role does not have the templates.approve permission needed to publish templates.'
-      });
-    }
-    // Starting the archive (obsoleting) flow needs the templates.obsolete permission (RBAC matrix row "Obsoleting Template").
-    if (status === 'archive_draft' && !userHasPermission(req.user, 'templates.obsolete')) {
-      return res.status(403).json({
-        success: false,
-        message: 'Access denied: your role does not have the templates.obsolete permission needed to start archiving.',
-        error: 'Access denied: your role does not have the templates.obsolete permission needed to start archiving.'
       });
     }
     // Archive entry is blocked while a live revision of this template exists:

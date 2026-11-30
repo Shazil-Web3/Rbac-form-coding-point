@@ -189,11 +189,21 @@ const TemplateApproversModal = ({
                   if (approverType === 'review') {
                     return user.status !== 'inactive';
                   } else {
-                    const isApprover = user.template_approver === 'yes' || 
-                                       user.role === 'admin' || 
-                                       user.role === 'approver' || 
-                                       user.role === 'superadmin';
-                    const hasDesignatedApprovers = users.some(u => u.template_approver === 'yes' || u.role === 'approver');
+                    const roleKey = String((user as { accessLevel?: { key?: string } })?.accessLevel?.key || user.role || '').toLowerCase();
+                    const perms = (user as { permissions?: string[] })?.permissions;
+                    const hasApprovePerm = Array.isArray(perms) && (perms.includes('templates.approve') || perms.includes('documents.approve'));
+                    const isApprover = user.template_approver === 'yes' ||
+                                       hasApprovePerm ||
+                                       roleKey === 'admin' ||
+                                       roleKey === 'org_admin' ||
+                                       roleKey === 'approver' ||
+                                       roleKey === 'approver_reviewer' ||
+                                       roleKey === 'superadmin' ||
+                                       roleKey === 'super_admin';
+                    const hasDesignatedApprovers = users.some(u => {
+                      const rk = String((u as { accessLevel?: { key?: string } })?.accessLevel?.key || u.role || '').toLowerCase();
+                      return u.template_approver === 'yes' || rk === 'approver' || rk === 'approver_reviewer';
+                    });
                     return hasDesignatedApprovers ? isApprover : user.status !== 'inactive';
                   }
                 })

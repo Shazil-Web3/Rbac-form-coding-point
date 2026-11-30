@@ -301,7 +301,8 @@ const ROUTE_PERMISSION_OVERRIDES: { method: string; pattern: RegExp; permission:
   // (the word "template" in the path made it a references.edit request that nobody could hold).
   { method: 'PUT', pattern: /^\/api\/documents\/[^/]+\/update-template-reference\/?$/, permission: { feature: 'documents', action: 'edit' } },
   // Pinning is a personal bookmark on something the user can already see.
-  { method: 'PATCH', pattern: /^\/api\/(documents|templates)\/[^/]+\/pin\/?$/, permission: { feature: 'documents', action: 'view' } },
+  { method: 'PATCH', pattern: /^\/api\/documents\/[^/]+\/pin\/?$/, permission: { feature: 'documents', action: 'view' } },
+  { method: 'PATCH', pattern: /^\/api\/templates\/[^/]+\/pin\/?$/, permission: { feature: 'templates', action: 'view' } },
   // Listing gantt projects is a normal calendar read, not "view other people's calendars".
   { method: 'GET', pattern: /^\/api\/gantt\/projects\/?$/, permission: { feature: 'calendar', action: 'view' } },
 ];

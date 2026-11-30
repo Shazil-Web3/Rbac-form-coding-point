@@ -17,6 +17,7 @@ import { listDepartments, listOrgMembers } from '../../../api/users';
 import { Spin } from 'antd';
 import type { DashboardItem, HubOption } from './hubTypes';
 import { isInvolvedInHubItem } from './utils/dashboardUtils';
+import { canCreateEntity, canEditEntity, canObsoleteEntity } from '../../../utils/permissions';
 import type { AccountDepartment, AccountUser } from '../../../components/Home/homeTypes';
 
 // Same parsing rule used elsewhere (e.g. OverviewProgressTab) for the workflow JSON
@@ -241,7 +242,10 @@ export default function EditDocumentHub() {
   const isLockedWorkflowStatus = LOCKED_WORKFLOW_STATUSES.includes(docStatus) && !hasUnresolvedRejection;
   // Task 3: a user who is not the owner / an admin / assigned to this document opens it view-only (even with the edit permission).
   const viewOnlyForUser = !!document && !isInvolvedInHubItem(document as DashboardItem, user);
-  const isReadOnly = isReferenceView || isLockedWorkflowStatus || viewOnlyForUser || searchParams.get('readonly') === 'true';
+  const canEditDoc = canEditEntity(user, 'document');
+  const canCreateDoc = canCreateEntity(user, 'document');
+  const canObsoleteDoc = canObsoleteEntity(user, 'document');
+  const isReadOnly = isReferenceView || isLockedWorkflowStatus || viewOnlyForUser || !canEditDoc || searchParams.get('readonly') === 'true';
 
   const obsoleteDocIds = obsoleteDocs.map((d) => d.id);
 
@@ -251,7 +255,7 @@ export default function EditDocumentHub() {
         obsoleteDocs={obsoleteDocs}
         itemType="document"
         onRevise={handleStartRevision}
-        canRevise={!isReferenceView}
+        canRevise={!isReferenceView && canCreateDoc}
       />
       {loading || !document ? (
         <div className="flex items-center justify-center min-h-[400px]">
@@ -270,7 +274,7 @@ export default function EditDocumentHub() {
           // @ts-expect-error -- this component is still plain JS; its props get real types when the Home dashboard is converted (Phases 11-13).
           obsoleteDocIds={obsoleteDocIds}
         />
-      ) : isArchiving ? (
+      ) : isArchiving && canObsoleteDoc ? (
         <ArchiveDocument
           document={document}
           user={user}
@@ -282,7 +286,7 @@ export default function EditDocumentHub() {
           onSuccess={handleBack}
           obsoleteDocIds={obsoleteDocIds}
         />
-      ) : isRevising ? (
+      ) : isRevising && canCreateDoc ? (
         <ReviseDocument
           // @ts-expect-error -- this component is still plain JS; its props get real types when the Home dashboard is converted (Phases 11-13).
           isRevising={true}
@@ -297,7 +301,7 @@ export default function EditDocumentHub() {
           onSuccess={handleBack}
           obsoleteDocIds={obsoleteDocIds}
         />
-      ) : isDraft && !viewOnlyForUser ? (
+      ) : !isArchiving && !isRevising && isDraft && !viewOnlyForUser ? (
         <ReviseDocument
           document={document}
           user={user}
@@ -307,6 +311,7 @@ export default function EditDocumentHub() {
           fetchUserData={loadData}
           onCancel={handleBack}
           onSuccess={handleBack}
+          readOnly={!canEditDoc}
           // @ts-expect-error -- this component is still plain JS; its props get real types when the Home dashboard is converted (Phases 11-13).
           obsoleteDocIds={obsoleteDocIds}
         />
@@ -320,7 +325,7 @@ export default function EditDocumentHub() {
           onCancel={handleBack}
           onRevise={handleStartRevision}
           onArchive={handleAttemptArchive}
-          readOnly={isReadOnly}
+          readOnly={isArchiving || isRevising || isReadOnly}
           isReferenceView={isReferenceView}
           // @ts-expect-error -- this component is still plain JS; its props get real types when the Home dashboard is converted (Phases 11-13).
           obsoleteDocIds={obsoleteDocIds}

@@ -6,6 +6,7 @@ import { useAuth } from '../../../utils/authService';
 import { getRelatedDocuments, setRelatedDocuments, getDocumentsForRelated } from '../../../api/documents';
 import type { RelatedDocumentSummary } from '../../../api/documents';
 import { getStageBadgeText } from '../../../utils/relatedDocumentsPublish';
+import { canEditEntity } from '../../../utils/permissions';
 import type { AuthUser } from '../../../types';
 import type { HubOrgMember } from '../../../pages/new/Hub/hubTypes';
 import type { PreviewItem } from '../../new/tailwind/UnifiedPreviewModal/previewTypes';
@@ -284,7 +285,7 @@ const TemplateOverviewTab = ({
   return (
     <Card style={{ overflow: 'auto' }} bordered={false}>
       <div style={{ display: 'flex', justifyContent: 'flex-end', marginBottom: 16 }}>
-        {isAuthor && (
+        {isAuthor && canEditEntity(activeUser, entityLabel === 'Template') && (
           <Button 
             icon={<EditOutlined />} 
             onClick={() => setIsEditing(true)}

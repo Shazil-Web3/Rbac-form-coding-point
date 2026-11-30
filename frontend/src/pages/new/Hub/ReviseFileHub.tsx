@@ -6,6 +6,15 @@ import { getDocument, updateDocument, reviewDocument, approveDocument, rejectDoc
 import { getTemplate, updateTemplate, getTemplateHistory, listCategories, listTemplates, reviewTemplate, approveTemplate, rejectTemplate, updateTemplateStatus } from '../../../api/templates';
 import { listOrgMembers, listDepartments, listSites } from '../../../api/users';
 import { successAlert, errorAlert } from '../../../utils/alerts';
+import {
+  isAdminActor,
+  canEditEntity,
+  canCreateEntity,
+  canReviewEntity,
+  canApproveEntity,
+  canCommentEntity,
+  canDeleteOrPullBackEntity
+} from '../../../utils/permissions';
 import MainLayout from '../../../components/new/tailwind/MainLayout';
 import UnifiedApproversModal from '../../../components/new/tailwind/UnifiedApproversModal';
 import RevisionTimelineDrawer from '../../../components/new/tailwind/RevisionTimelineDrawer';
@@ -130,26 +139,39 @@ export default function ReviseFileHub({ isDocument = true }: { isDocument?: bool
   };
 
   // Computed Roles & Permissions check
+  const isTemplateEntity = !isDocument;
+  const canEditItem = canEditEntity(user, isTemplateEntity);
+  const canCreateItem = canCreateEntity(user, isTemplateEntity);
+  const canReviewItem = canReviewEntity(user, isTemplateEntity);
+  const canApproveItem = canApproveEntity(user, isTemplateEntity);
+  const canCommentItem = canCommentEntity(user, isTemplateEntity);
+  const canPullBackItem = canDeleteOrPullBackEntity(user, isTemplateEntity);
+  const isAdminUser = isAdminActor(user);
+
   const isDraft = String(item?.status ?? '').toLowerCase() === 'draft';
-  const isAuthor = item ? (Number(item.created_by) === Number(user?.id) || user?.role === 'admin') : false;
-  const readOnly = !isDraft || !isAuthor;
+  const isAuthor = item ? (Number(item.created_by) === Number(user?.id) || isAdminUser) : false;
+  const readOnly = !isDraft || !isAuthor || !canEditItem;
 
   const isReviewerOrApprover = (() => {
     if (!item || !user?.id) return false;
-    
-    // Admins can always review/approve
-    if (user.role === 'admin') return true;
-    
+
+    const status = item.status?.toLowerCase();
+    const isReviewStage = status === 'pending_review' || status === 'reviewed';
+    const isApprovalStage = status === 'pending_approval' || status === 'approved';
+    const hasStagePerm = isReviewStage ? canReviewItem : (isApprovalStage ? (canApproveItem || canReviewItem) : false);
+    if (!hasStagePerm) return false;
+
+    if (isAdminUser) return true;
+
     const raw = isDocument ? item.approvers : item.template_approvers;
     if (!raw) return false;
     try {
       const parsed = typeof raw === 'string' ? JSON.parse(raw) : raw;
       const reviewers = Array.isArray(parsed.reviewers) ? parsed.reviewers : [];
       const approvers = Array.isArray(parsed.approvers) ? parsed.approvers : [];
-      const status = item.status?.toLowerCase();
-      if (status === 'pending_review' || status === 'reviewed') {
+      if (isReviewStage) {
         return reviewers.some((r: HubOrgMember) => Number(r.userId || r.id) === Number(user.id) || r.email === user.email);
-      } else if (status === 'pending_approval' || status === 'approved') {
+      } else if (isApprovalStage) {
         return approvers.some((a: HubOrgMember) => Number(a.userId || a.id) === Number(user.id) || a.email === user.email);
       }
     } catch (_) { }
@@ -679,9 +701,16 @@ export default function ReviseFileHub({ isDocument = true }: { isDocument?: bool
   ];
 
   // Check if dropdown trigger actions exist
-  const hasWorkflowActions = (isDraft && isAuthor) ||
-    (item?.status === 'approved' && isAuthor) ||
-    (isReviewerOrApprover && !isDraft && item?.status !== 'approved' && item?.status !== 'published');
+  const statusLower = String(item?.status || '').toLowerCase();
+  const isReviewStage = statusLower === 'pending_review' || statusLower === 'reviewed';
+  const canSaveDraft = isDraft && isAuthor && canEditItem;
+  const canSubmitDraft = isDraft && isAuthor && (canCreateItem || canEditItem);
+  const canPublishApproved = statusLower === 'approved' && isAdminUser && canApproveItem;
+  const canRevertApproved = statusLower === 'approved' && isAuthor && canPullBackItem;
+  const canSignCurrentStage = isReviewerOrApprover && !isDraft && statusLower !== 'approved' && statusLower !== 'published' && (isReviewStage ? canReviewItem : canApproveItem);
+  const canRejectCurrentStage = isReviewerOrApprover && !isDraft && statusLower !== 'approved' && statusLower !== 'published' && (isReviewStage ? canReviewItem : (canApproveItem || canReviewItem));
+
+  const hasWorkflowActions = canSaveDraft || canSubmitDraft || canPublishApproved || canRevertApproved || canSignCurrentStage || canRejectCurrentStage;
 
 
 
@@ -754,15 +783,18 @@ export default function ReviseFileHub({ isDocument = true }: { isDocument?: bool
 
                 {dropdownOpen && (
                   <div className="absolute right-0 mt-2 w-56 bg-surface-container-lowest border border-outline-variant/65 rounded-xl shadow-lg z-50 py-1.5 animate-scale-up">
-                    {isDraft && isAuthor && (
+                    {canSaveDraft && (
+                      <button
+                        onClick={() => { setDropdownOpen(false); handleSave(null); }}
+                        className="w-full text-left px-4 py-2.5 hover:bg-surface-container-low text-xs font-semibold text-on-surface flex items-center gap-2"
+                      >
+                        <span className="material-symbols-outlined text-[16px] text-blue-700">save</span>
+                        <span>Save Changes</span>
+                      </button>
+                    )}
+
+                    {canSubmitDraft && (
                       <>
-                        <button
-                          onClick={() => { setDropdownOpen(false); handleSave(null); }}
-                          className="w-full text-left px-4 py-2.5 hover:bg-surface-container-low text-xs font-semibold text-on-surface flex items-center gap-2"
-                        >
-                          <span className="material-symbols-outlined text-[16px] text-blue-700">save</span>
-                          <span>Save Changes</span>
-                        </button>
                         <button
                           onClick={() => { setDropdownOpen(false); setApproverType('review'); setApprovalsModalVisible(true); }}
                           className="w-full text-left px-4 py-2.5 hover:bg-surface-container-low text-xs font-semibold text-on-surface flex items-center gap-2"
@@ -780,41 +812,46 @@ export default function ReviseFileHub({ isDocument = true }: { isDocument?: bool
                       </>
                     )}
 
-                    {item?.status === 'approved' && isAuthor && (
-                      <>
-                        <button
-                          onClick={() => { setDropdownOpen(false); handlePublishAction(); }}
-                          className="w-full text-left px-4 py-2.5 hover:bg-surface-container-low text-xs font-semibold text-on-surface flex items-center gap-2"
-                        >
-                          <span className="material-symbols-outlined text-[16px] text-emerald-600">check_circle</span>
-                          <span>Publish Version</span>
-                        </button>
-                        <button
-                          onClick={() => { setDropdownOpen(false); handleRevertAction(); }}
-                          className="w-full text-left px-4 py-2.5 hover:bg-surface-container-low text-xs font-semibold text-on-surface flex items-center gap-2"
-                        >
-                          <span className="material-symbols-outlined text-[16px] text-red-600">undo</span>
-                          <span>Revert to Draft</span>
-                        </button>
-                      </>
+                    {canPublishApproved && (
+                      <button
+                        onClick={() => { setDropdownOpen(false); handlePublishAction(); }}
+                        className="w-full text-left px-4 py-2.5 hover:bg-surface-container-low text-xs font-semibold text-on-surface flex items-center gap-2"
+                      >
+                        <span className="material-symbols-outlined text-[16px] text-emerald-600">check_circle</span>
+                        <span>Publish Version</span>
+                      </button>
                     )}
 
-                    {isReviewerOrApprover && !isDraft && item?.status !== 'approved' && item?.status !== 'published' && (
+                    {canRevertApproved && (
+                      <button
+                        onClick={() => { setDropdownOpen(false); handleRevertAction(); }}
+                        className="w-full text-left px-4 py-2.5 hover:bg-surface-container-low text-xs font-semibold text-on-surface flex items-center gap-2"
+                      >
+                        <span className="material-symbols-outlined text-[16px] text-red-600">undo</span>
+                        <span>Revert to Draft</span>
+                      </button>
+                    )}
+
+                    {(canSignCurrentStage || canRejectCurrentStage) && (
                       <>
-                        <button
-                          onClick={() => { setDropdownOpen(false); handleSignAction(); }}
-                          className="w-full text-left px-4 py-2.5 hover:bg-surface-container-low text-xs font-semibold text-on-surface flex items-center gap-2"
-                        >
-                          <span className="material-symbols-outlined text-[16px] text-emerald-600">draw</span>
-                          <span>Approve & Sign</span>
-                        </button>
-                        <button
-                          onClick={() => { setDropdownOpen(false); setRejectionComment(''); setShowRejectionModal(true); }}
-                          className="w-full text-left px-4 py-2.5 hover:bg-surface-container-low text-xs font-semibold text-on-surface flex items-center gap-2"
-                        >
-                          <span className="material-symbols-outlined text-[16px] text-red-600">cancel</span>
-                          <span>Decline / Reject</span>
-                        </button>
+                        {canSignCurrentStage && (
+                          <button
+                            onClick={() => { setDropdownOpen(false); handleSignAction(); }}
+                            className="w-full text-left px-4 py-2.5 hover:bg-surface-container-low text-xs font-semibold text-on-surface flex items-center gap-2"
+                          >
+                            <span className="material-symbols-outlined text-[16px] text-emerald-600">draw</span>
+                            <span>Approve & Sign</span>
+                          </button>
+                        )}
+                        {canRejectCurrentStage && (
+                          <button
+                            onClick={() => { setDropdownOpen(false); setRejectionComment(''); setShowRejectionModal(true); }}
+                            className="w-full text-left px-4 py-2.5 hover:bg-surface-container-low text-xs font-semibold text-on-surface flex items-center gap-2"
+                          >
+                            <span className="material-symbols-outlined text-[16px] text-red-600">cancel</span>
+                            <span>Decline / Reject</span>
+                          </button>
+                        )}
                       </>
                     )}
                   </div>
@@ -927,6 +964,7 @@ export default function ReviseFileHub({ isDocument = true }: { isDocument?: bool
                 mode="create"
                 isDocument={isDocument}
                 readOnly={readOnly}
+                canComment={canCommentItem}
                 user={user}
                 documentTitle={formValues.title || formValues.name}
                 initialContent={{ content: editorContent }}
@@ -992,7 +1030,8 @@ export default function ReviseFileHub({ isDocument = true }: { isDocument?: bool
                   notes: formValues.notes || item?.notes 
                 }} 
                 associationType={isDocument ? "document" : "template"} 
-                currentUser={user} 
+                currentUser={user}
+                readOnly={!canCommentItem}
                 onNotesChange={(newNotes: string) => {
                   handleFormChange('notes', newNotes);
                 }}

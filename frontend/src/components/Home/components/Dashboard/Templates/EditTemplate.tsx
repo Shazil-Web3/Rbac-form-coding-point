@@ -3,9 +3,11 @@ import { useNavigate } from 'react-router-dom';
 import axios from 'axios';
 import { socket } from '../../../../../utils/SocketProvider';
 import { successAlert, errorAlert, toastAlert } from '../../../../../utils/alerts';
-import { Form, Button, Row, Col, Tabs, Badge, Dropdown, Tooltip } from 'antd';
+import { Form, Button, Row, Col, Tabs, Badge, Dropdown, Tooltip, ConfigProvider } from 'antd';
 import { FileTextOutlined, SaveOutlined, FileTextTwoTone, EditOutlined, FileSearchOutlined, MessageOutlined, LeftOutlined, RightOutlined, DownOutlined, PaperClipOutlined, BookOutlined, HistoryOutlined, ArrowLeftOutlined } from '@ant-design/icons';
 import moment from 'moment';
+import apiClient from '../../../../../api/apiClient';
+import { canCommentEntity, canEditEntity } from '../../../../../utils/permissions';
 
 import { debounce } from 'lodash';
 import AttachmentsTab from '../../../../documentReview/tabs/AttachmentsTab';
@@ -23,9 +25,11 @@ import { useDirectApprovalWarning } from '../../../../shared/DirectApprovalWarni
 import { defaultDueDatePickerValue } from '../../../../../utils/defaultDueDate';
 
 
-const EditTemplate = ({ fetchUserData, template, user, users, categories, departments, templates = [], onCancel, onSuccess }: TemplateEditorScreenProps) => {
+const EditTemplate = ({ fetchUserData, template, user, users, categories, departments, templates = [], onCancel, onSuccess, readOnly = false }: TemplateEditorScreenProps) => {
   const [form] = Form.useForm();
   const navigate = useNavigate();
+  const canEditTpl = !readOnly && canEditEntity(user, 'template');
+  const canCommentTpl = canCommentEntity(user, 'template');
 
   const handleCancelClick = (e: React.SyntheticEvent) => {
     if (e) {
@@ -431,6 +435,7 @@ const EditTemplate = ({ fetchUserData, template, user, users, categories, depart
 
   // Explicitly structure data for submission
   const handleSubmit = (status = 'pending', isAutoSave = false, overrideContentData: TemplateContentData | null = null) => {
+    if (!canEditTpl) return;
     // Determine the actual status based on approver type
     let finalStatus = status;
     if (status === 'pending') {
@@ -670,11 +675,13 @@ const EditTemplate = ({ fetchUserData, template, user, users, categories, depart
       >
         Next <RightOutlined />
       </Button>
+      {canEditTpl && (
       <Dropdown menu={{ items }} placement="bottomRight">
         <Button size="small" type="primary">
           Update Template <DownOutlined />
         </Button>
       </Dropdown>
+      )}
       <Tooltip title="Back" placement="left" getPopupContainer={(trigger) => trigger.parentElement || document.body}>
         <Button 
           type="default"
@@ -690,15 +697,17 @@ const EditTemplate = ({ fetchUserData, template, user, users, categories, depart
 
   // Basic information tab content
   const renderBasicInfoTab = () => (
-    <TemplateBasicInfoTab
-      template={template}
-      templates={templates}
-      user={user}
-      filterCategory={filterCategory}
-      setCategory={setCategory}
-      categories={categories}
-      getParentPath={getParentPath}
-    />
+    <ConfigProvider componentDisabled={!canEditTpl}>
+      <TemplateBasicInfoTab
+        template={template}
+        templates={templates}
+        user={user}
+        filterCategory={filterCategory}
+        setCategory={setCategory}
+        categories={categories}
+        getParentPath={getParentPath}
+      />
+    </ConfigProvider>
   );
 
   // Content tab (integrating with external content editor)
@@ -715,7 +724,24 @@ const EditTemplate = ({ fetchUserData, template, user, users, categories, depart
           template={template}
           status={template?.status || 'draft'}
           isDraft={template?.status === 'draft' || String(template?.status).toLowerCase() === 'draft'}
+          readOnly={!canEditTpl}
+          canComment={canCommentTpl}
           onAutoSaveRequested={(data, instant) => {
+            if (!canEditTpl) {
+              const targetId = currentTemplateId || template?.id || template?._id;
+              if (instant && canCommentTpl && targetId) {
+                const payload = {
+                  ...(contentData || {}),
+                  comments: data?.comments ?? contentData?.comments ?? [],
+                };
+                void apiClient.put(`/api/update_template_content/${targetId}`, {
+                  content: contentData?.content || '',
+                  comments: JSON.stringify(payload),
+                  userId: user?.id
+                }).catch((err) => console.error('Comment save failed:', err));
+              }
+              return;
+            }
             if (instant) {
               if (currentTemplateId || getFieldValue('name')) {
                 handleSubmit('draft', true, data);
@@ -734,7 +760,8 @@ const EditTemplate = ({ fetchUserData, template, user, users, categories, depart
     <TemplateNotesTab 
       parsedTemplate={template} 
       associationType="template" 
-      currentUser={user} 
+      currentUser={user}
+      readOnly={!canCommentTpl}
       onNotesChange={(newNotes: string) => form.setFieldsValue({ notes: newNotes })}
     />
   );
@@ -817,7 +844,7 @@ const EditTemplate = ({ fetchUserData, template, user, users, categories, depart
                     <AttachmentsTab
                       associationType="template"
                       associationId={template?.id}
-                      canEdit={true}
+                      canEdit={canEditTpl}
                       status={template?.status ?? undefined}
                     />
                   )
@@ -847,7 +874,7 @@ const EditTemplate = ({ fetchUserData, template, user, users, categories, depart
                           return { ...safePrev, manualReferences: refs };
                         });
                       }}
-                      canEdit={true}
+                      canEdit={canEditTpl}
                     />
                   )
                 },

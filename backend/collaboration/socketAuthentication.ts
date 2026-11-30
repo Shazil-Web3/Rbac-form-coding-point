@@ -15,7 +15,7 @@ export function classifySocketEvent(eventName: unknown): { feature: string; acti
   const feature = event.includes("template") ? "templates" : "documents";
   let action = "view";
 
-  if (/comment|suggestion|review/.test(event)) {
+  if (/comment|suggestion|review|adddocelements/.test(event)) {
     action = "review";
   } else if (/content|textchange|element|delete/.test(event)) {
     action = "edit";
@@ -121,7 +121,11 @@ export function requireSocketEventPermissions(socket: AuthenticatedSocket, pool:
     }
 
     const requiredPermission = classifySocketEvent(eventName);
-    if (access.isSuperAdmin || canAccess(access.permissions, requiredPermission.feature, requiredPermission.action)) {
+    const hasSocketPerm =
+      access.isSuperAdmin ||
+      canAccess(access.permissions, requiredPermission.feature, requiredPermission.action) ||
+      (requiredPermission.action === "review" && canAccess(access.permissions, requiredPermission.feature, "comment"));
+    if (hasSocketPerm) {
       return next();
     }
 

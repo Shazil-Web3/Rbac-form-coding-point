@@ -14,6 +14,7 @@ import ObsoleteReferenceWarningBar from '../../../components/documentReview/comp
 import { useObsoleteReferences } from '../../../components/documentReview/hooks/useObsoleteReferences';
 import { Spin } from 'antd';
 import { isInvolvedInHubItem } from './utils/dashboardUtils';
+import { canCreateEntity, canEditEntity, canObsoleteEntity } from '../../../utils/permissions';
 import type { DashboardItem } from './hubTypes';
 import type { AccountDepartment, AccountUser } from '../../../components/Home/homeTypes';
 import type { TemplateCategory, TemplateListRow } from '../../../components/Home/components/Dashboard/Templates/templateTypes';
@@ -109,20 +110,23 @@ export default function EditTemplateHub() {
   };
 
   const obsoleteDocIds = obsoleteDocs.map((d) => d.id);
+  const canEditTemplate = canEditEntity(user, 'template');
+  const canCreateTemplate = canCreateEntity(user, 'template');
+  const canObsoleteTemplate = canObsoleteEntity(user, 'template');
 
   return (
     <MainLayout fullWidth={true}>
       <ObsoleteReferenceWarningBar
         obsoleteDocs={obsoleteDocs}
         itemType="template"
-        onRevise={() => setIsRevising(true)}
-        canRevise={true}
+        onRevise={() => { if (canCreateTemplate) setIsRevising(true); }}
+        canRevise={canCreateTemplate}
       />
       {loading || !template ? (
         <div className="flex items-center justify-center min-h-[400px]">
           <Spin size="large" tip="Loading template..." />
         </div>
-      ) : isArchiving ? (
+      ) : isArchiving && canObsoleteTemplate ? (
         <ArchiveTemplate
           template={template}
           user={user}
@@ -135,7 +139,7 @@ export default function EditTemplateHub() {
           onSuccess={handleBack}
           obsoleteDocIds={obsoleteDocIds}
         />
-      ) : isRevising ? (
+      ) : isRevising && canCreateTemplate ? (
         <ReviseTemplate
           // @ts-expect-error -- this component is still plain JS; its props get real types when the Home dashboard is converted (Phases 11-13).
           isRevising={true}
@@ -151,7 +155,7 @@ export default function EditTemplateHub() {
           onSuccess={handleBack}
           obsoleteDocIds={obsoleteDocIds}
         />
-      ) : template.status === 'draft' && isInvolvedInHubItem(template as DashboardItem, user) ? (
+      ) : !isArchiving && !isRevising && template.status === 'draft' && isInvolvedInHubItem(template as DashboardItem, user) ? (
         <EditTemplate
           template={template}
           user={user}
@@ -162,6 +166,7 @@ export default function EditTemplateHub() {
           fetchUserData={loadData}
           onCancel={handleBack}
           onSuccess={handleBack}
+          readOnly={!canEditTemplate}
           // @ts-expect-error -- this component is still plain JS; its props get real types when the Home dashboard is converted (Phases 11-13).
           obsoleteDocIds={obsoleteDocIds}
         />
@@ -169,7 +174,7 @@ export default function EditTemplateHub() {
         <TemplatePreview
           template={template}
           currentUser={user}
-          readOnly={!isInvolvedInHubItem(template as DashboardItem, user)}
+          readOnly={isArchiving || isRevising || !isInvolvedInHubItem(template as DashboardItem, user) || !canEditTemplate}
           users={users}
           categories={categories}
           departments={departments}

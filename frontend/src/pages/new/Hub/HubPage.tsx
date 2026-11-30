@@ -80,6 +80,8 @@ export default function HubPage({ initialType, initialActiveTab }: HubPageProps)
   const canUseViewAll = !isAuditor && !isConsultant;
 
   const handlePreviewItem = (item: DashboardItem) => {
+    const perm = item?.itemType === 'template' ? 'templates.view' : 'documents.view';
+    if (!hasPermission(user, perm)) return;
     setSelectedPreviewItem(item);
     setPreviewModalVisible(true);
   };
@@ -124,7 +126,7 @@ export default function HubPage({ initialType, initialActiveTab }: HubPageProps)
               // Client notes (2026-11-18): Templates are shown by the templates.view permission, not by the role key.
               // Auditors / Consultants / Students / Trainers never see them.
               if (type === 'templates' && (isScopedExternal || isStudentUser(user) || isTrainerUser(user) || !hasPermission(user, 'templates.view'))) return false;
-              if (type === 'documents' && isStudentUser(user)) return false;
+              if (type === 'documents' && (isStudentUser(user) || !hasPermission(user, 'documents.view'))) return false;
               return true;
             }).map(type => (
               <button
@@ -157,7 +159,7 @@ export default function HubPage({ initialType, initialActiveTab }: HubPageProps)
                 <span>Add Document</span>
               </button>
               )}
-              {(hasPermission(user, 'templates.create') || isSuperAdmin) && (
+              {hasPermission(user, 'templates.create') && (
                 <button
                   onClick={() => navigate('/template/new?editor=tiptap')}
                   className="border border-blue-600 bg-white hover:bg-blue-50 text-blue-600 hover:text-blue-700 active:bg-blue-100 text-xs font-semibold px-4 py-2.5 rounded-lg transition-all duration-150 flex items-center gap-1.5 shadow-sm hover:shadow"
@@ -201,17 +203,18 @@ export default function HubPage({ initialType, initialActiveTab }: HubPageProps)
           showReadOnlyToggle={state.activeTab === 'In Progress' && canUseViewAll}
         />
 
-        {!isScopedExternal && (
+        {!isScopedExternal && (hasPermission(user, 'documents.view') || (!isAuditor && hasPermission(user, 'templates.view'))) && (
         <div className={`grid grid-cols-1 gap-4 mb-6 ${(() => {
-          // Client notes: no In Progress card for View Only, and the Templates card follows the templates.view permission.
-          const cards = 1 + (!isAuditor && hasPermission(user, 'templates.view') ? 1 : 0) + (!isAuditor && roleKey !== 'view_only' ? 1 : 0);
-          return cards === 1 ? '' : cards === 2 ? 'md:grid-cols-2' : 'md:grid-cols-3';
+          const cards = (hasPermission(user, 'documents.view') ? 1 : 0) + (!isAuditor && hasPermission(user, 'templates.view') ? 1 : 0) + (!isAuditor && roleKey !== 'view_only' ? 1 : 0);
+          return cards <= 1 ? '' : cards === 2 ? 'md:grid-cols-2' : 'md:grid-cols-3';
         })()}`}>
+          {hasPermission(user, 'documents.view') && (
           <div className="rounded-3xl border border-outline-variant bg-surface-container-lowest p-5 shadow-sm">
             <div className="text-[11px] font-semibold uppercase tracking-[0.24em] text-on-surface-variant mb-3">Documents</div>
             <div className="text-4xl font-extrabold text-on-surface">{workspaceMetrics.documentsCount}</div>
             <div className="mt-2 text-sm text-on-surface-variant">Total documents across your workspace</div>
           </div>
+          )}
           {!isAuditor && hasPermission(user, 'templates.view') && (
           <div className="rounded-3xl border border-outline-variant bg-surface-container-lowest p-5 shadow-sm">
             <div className="text-[11px] font-semibold uppercase tracking-[0.24em] text-on-surface-variant mb-3">Templates</div>

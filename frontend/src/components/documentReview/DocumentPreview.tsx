@@ -1,5 +1,5 @@
 import React, { useRef, useState, useEffect } from 'react';
-import { hasPermission } from '../../utils/permissions';
+import { hasPermission, canEditEntity, canCommentEntity, isAdminActor } from '../../utils/permissions';
 import apiClient from '../../api/apiClient';
 import { Tabs, Spin, Card, Row, Col, Button, Badge, Tooltip, Tag } from 'antd';
 import moment from 'moment';
@@ -112,7 +112,9 @@ const DocumentPreview = ({
 
   // Review stage: the page is open, but only an assigned reviewer may type (see utils/reviewerEditAccess.ts).
   // The content (editor and its autosave) uses this; the header buttons keep using `readOnly`.
-  const contentLocked = readOnly || isLockedByReviewStage(parsedTemplate, currentUser, isReferenceView);
+  const canEditDoc = canEditEntity(currentUser, 'document');
+  const canCommentDoc = canCommentEntity(currentUser, 'document');
+  const contentLocked = readOnly || isLockedByReviewStage(parsedTemplate, currentUser, isReferenceView) || !canEditDoc;
 
   const {
     contentLoaded,
@@ -154,12 +156,14 @@ const DocumentPreview = ({
   } = useDocumentWorkflowContent(parsedTemplate, initialData, currentUser, pagesContainerRef, setParsedTemplate, contentLocked);
 
   const isAuthor = currentUser && parsedTemplate ? String(currentUser.id) === String(parsedTemplate.created_by) : false;
+  const isAdminUser = isAdminActor(currentUser);
   // Attachments (files / videos): author or admin as before, plus any role holding "Document Create" in the matrix (the upload
   // route itself requires documents.create), also while the document is in review (client, 2026-11-21: reviewers / approvers
   // must be able to add them).
   const canEditAttachments = Boolean(
     !readOnly &&
-    (isAuthor || (currentUser && currentUser.role === 'admin') || hasPermission(currentUser, 'documents.create')) &&
+    hasPermission(currentUser, 'documents.create') &&
+    (isAuthor || isAdminUser || hasPermission(currentUser, 'documents.create')) &&
     ['draft', 'pending_revision', 'pending_review', 'in_review', 'reviewed', 'pending_approval'].includes(parsedTemplate?.status)
   );
   const canEditReferences = canEditAttachments; // Same logic as attachments
@@ -625,6 +629,7 @@ const DocumentPreview = ({
                       isApproving={isApproving}
                       isRejecting={isRejecting}
                       readOnly={contentLocked || isReferenceView || LOCKED_DOCUMENT_STATUSES.includes(String(parsedTemplate?.status || documentRow?.status || '').toLowerCase())}
+                      canComment={canCommentDoc}
                       isReferenceView={isReferenceView}
                     />
                   )}
@@ -649,7 +654,7 @@ const DocumentPreview = ({
                     workflowApprovers={documentWorkflowApprovers}
                     setWorkflowApprovers={handleWorkflowApproversChange}
                     isAuthor={currentUser && parsedTemplate ? String(currentUser.id) === String(parsedTemplate.created_by) : false}
-                    isAdmin={currentUser?.role === 'admin'}
+                    isAdmin={isAdminUser}
                     reviewerRoleSlug="document_reviewer"
                     approverRoleSlug="document_approver"
                   />
@@ -681,6 +686,7 @@ const DocumentPreview = ({
                     parsedTemplate={parsedTemplate} 
                     associationType="document"
                     currentUser={currentUser}
+                    readOnly={isReferenceView || ['archived', 'old'].includes(String(parsedTemplate?.status || '').toLowerCase()) || !canCommentDoc}
                     onNotesChange={(newNotes: string) => setParsedTemplate((prev: PreviewItem | null) => ({ ...prev, notes: newNotes }))}
                   />
                 </TabPane>
@@ -717,7 +723,7 @@ const DocumentPreview = ({
                   <TemplateImpactTab parsedTemplate={parsedTemplate} currentUser={currentUser} />
                 </TabPane>
 
-                {isAuthor && (
+                {(canCirculateHere || (isAuthor && canEditDoc)) && (
                   <TabPane 
                     tab={
                       <Badge dot status={parsedTemplate.status === 'draft' ? 'error' : 'success'} offset={[5, 0]}>

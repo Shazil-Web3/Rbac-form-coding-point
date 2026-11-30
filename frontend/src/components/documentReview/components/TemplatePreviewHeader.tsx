@@ -152,13 +152,13 @@ const TemplatePreviewHeader = ({
       icon: <CheckCircleOutlined style={{ color: '#10b981' }} />,
       onClick: () => handleSubmit('published')
     }] : []),
-    ...(safeTemplate.status === 'published' ? [{
+    ...(canCreateRow && safeTemplate.status === 'published' ? [{
       key: 'revise',
       label: isDocument || parsedTemplate?.document_id ? 'Revise Document' : 'Revise Template',
       icon: <EditOutlined />,
       onClick: () => onRevise ? onRevise() : handleSubmit('pending_revision')
     }] : []),
-    ...(safeTemplate.status === 'published' && onArchive ? [{
+    ...(canObsoleteRow && safeTemplate.status === 'published' && onArchive ? [{
       key: 'archive',
       label: isDocument || parsedTemplate?.document_id ? 'Archive Document' : 'Archive Template',
       icon: <span className="anticon"><span className="material-symbols-outlined" style={{ fontSize: '14px', verticalAlign: '-2px' }}>archive</span></span>,
@@ -251,12 +251,7 @@ const TemplatePreviewHeader = ({
     const status = parsedTemplate.status;
     if (status !== 'pending_review' && status !== 'pending_approval') return false;
     
-    const isOwner = currentUser && parsedTemplate.created_by && (
-      String(currentUser.id ?? currentUser.userId) === String(parsedTemplate.created_by)
-    );
-    // Old: const isAdmin = currentUser?.role === 'admin';
-    const isAdmin = hasPermission(currentUser, 'users.manage');
-    return Boolean(isOwner || isAdmin);
+    return Boolean(getCurrentUserRole()) && hasPermission(currentUser, 'tasks.reassign_own');
   })();
 
   const getEligibleAssignees = (): HubOrgMember[] => {
@@ -355,6 +350,7 @@ const TemplatePreviewHeader = ({
         isApproving={isApproving}
         isRejecting={isRejecting}
         actionsOnly={true}
+        isDocument={Boolean(isDocument || parsedTemplate?.document_id)}
       />
 
       {/* Assign Document Button */}
@@ -382,7 +378,7 @@ const TemplatePreviewHeader = ({
       )}
 
       {/* Revise Button when Published */}
-      {canUpdate && safeTemplate.status === 'published' && (
+      {!isReferenceView && (isAuthor || isAdmin) && canCreateRow && safeTemplate.status === 'published' && (
         <Button 
           type="primary" 
           size="small"
@@ -394,7 +390,7 @@ const TemplatePreviewHeader = ({
       )}
 
       {/* Archive Button when Published */}
-      {canUpdate && canObsoleteRow && safeTemplate.status === 'published' && onArchive && (
+      {!isReferenceView && canObsoleteRow && safeTemplate.status === 'published' && onArchive && (
         <Button 
           type="default" 
           size="small"

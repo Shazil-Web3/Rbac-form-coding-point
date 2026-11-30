@@ -1,5 +1,6 @@
 import { useCallback } from "react";
 import type { EditorUser } from "../editorTypes";
+import { isAdminActor } from "../../../utils/permissions";
 
 /**
  * Hook to manage user permissions for acting on strikes and items.
@@ -27,7 +28,7 @@ export const useCommentPermissions = ({
     const creatorRole = strikeEl.getAttribute('data-creator-role') || (strikeEl.classList.contains('admin-edit') ? 'admin' : '');
     const rawRole = userRole || user?.role || '';
     const normalizedRole = String(rawRole).trim().toLowerCase();
-    const isCurrentAdmin = normalizedRole === 'admin' || normalizedRole === '1' || normalizedRole === 'author';
+    const isCurrentAdmin = isAdminActor(user as any) || normalizedRole === 'admin' || normalizedRole === '1' || normalizedRole === 'author';
     
     if (creatorRole === 'admin' && !isCurrentAdmin) {
       return false; // Reviewers cannot accept/reject admin (author) text
@@ -73,7 +74,7 @@ export const useCommentPermissions = ({
     const creatorRole = String(item.creatorRole || '').trim().toLowerCase();
     const rawRole = userRole || user?.role || '';
     const normalizedRole = String(rawRole).trim().toLowerCase();
-    const isCurrentAdmin = normalizedRole === 'admin' || normalizedRole === '1' || normalizedRole === 'author';
+    const isCurrentAdmin = isAdminActor(user as any) || normalizedRole === 'admin' || normalizedRole === '1' || normalizedRole === 'author';
     const isCreatorAdmin = creatorRole === 'admin' || creatorRole === 'author';
     if (isCreatorAdmin && !isCurrentAdmin) {
       return false;

@@ -61,6 +61,8 @@ interface UseTipTapCommentsOptions {
   disableAcceptReject?: boolean;
   socketEnabled?: boolean;
   pillEnabled?: boolean;
+  canComment?: boolean;
+  canEditContent?: boolean;
   [otherOption: string]: unknown;
 }
 
@@ -78,7 +80,9 @@ export const useTipTapComments = ({
   enableReplies = false,
   disableAcceptReject = false,
   socketEnabled = true,
-  pillEnabled = true
+  pillEnabled = true,
+  canComment = true,
+  canEditContent = true
 }: UseTipTapCommentsOptions) => {
   const [floatingElements, setFloatingElements] = useState<FloatingElement[]>([]);
   const [isCommenting, setIsCommenting] = useState(false);
@@ -313,7 +317,7 @@ export const useTipTapComments = ({
   }, []);
 
   const handleAddComment = useCallback(() => {
-    if (!editor || !hostRef.current) return;
+    if (!canComment || !editor || !hostRef.current) return;
     const { from, to, empty } = editor.state.selection;
     if (empty) return;
     const selectedText = editor.state.doc.textBetween(from, to, ' ').trim();
@@ -326,7 +330,7 @@ export const useTipTapComments = ({
     setPillPos((p) => ({ ...p, show: false }));
     setActiveRailTab('comments');
     setCommentText('');
-  }, [editor, hostRef, pageIndexAt]);
+  }, [canComment, editor, hostRef, pageIndexAt]);
 
   const cancelFloatingElement = useCallback(() => {
     setIsCommenting(false);
@@ -339,7 +343,7 @@ export const useTipTapComments = ({
 
   // ----- suggested edits (select text, "Suggest edit", type the replacement) -----
   const handleAddSuggestEdit = useCallback(() => {
-    if (effectiveIsDraft || !editor || !hostRef.current) return;
+    if (!canComment || !canEditContent || effectiveIsDraft || !editor || !hostRef.current) return;
     const { from, to, empty } = editor.state.selection;
     if (empty) return;
     const selectedText = editor.state.doc.textBetween(from, to, ' ').trim();
@@ -761,7 +765,14 @@ export const useTipTapComments = ({
     deleteFloatingElement,
     resolveComment,
     freshlyResolvedIdsRef,
-    canApproveOrRejectItem,
+    canApproveOrRejectItem: (item: any) => {
+      if (!canComment) return false;
+      const isCommentEl = !item || String(item.type || item.elementType || 'comment').trim().toLowerCase() === 'comment';
+      if (!isCommentEl && !canEditContent) return false;
+      return canApproveOrRejectItem(item);
+    },
+    canComment,
+    canEditContent,
     // the card also passes the item type; it is not needed here
     // Clicking a card selects it AND flashes its text in the document (the text click already selects the card).
     handleFloatingElementClick: (id: string, elementType?: unknown) => {

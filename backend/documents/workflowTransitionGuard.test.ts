@@ -9,7 +9,11 @@ test('publish only from approved', () => {
 
 test('archive starts only from published', () => {
   assert.equal(isStatusTransitionAllowed('published', 'archive_draft'), true);
+  assert.equal(isStatusTransitionAllowed('published', 'pending_archive_review'), true);
+  assert.equal(isStatusTransitionAllowed('published', 'pending_archive_approval'), true);
   assert.equal(isStatusTransitionAllowed('draft', 'archive_draft'), false);
+  assert.equal(isStatusTransitionAllowed('draft', 'pending_archive_review'), false);
+  assert.equal(isStatusTransitionAllowed('draft', 'pending_archive_approval'), false);
   assert.equal(isStatusTransitionAllowed('pending_review', 'archived'), false);
   assert.equal(isStatusTransitionAllowed('pending_archive_approval', 'archived'), true);
 });

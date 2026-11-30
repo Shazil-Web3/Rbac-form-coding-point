@@ -40,4 +40,4 @@ export interface RequiredApproverDepartment {
 }
 
 /** What access checks can be asked for. "read" is the default everywhere. */
-export type AccessAction = "read" | "write" | "edit" | "delete" | "author_only" | "comment" | "review" | "approve";
+export type AccessAction = "read" | "write" | "edit" | "delete" | "author_only" | "comment" | "review" | "approve" | "obsolete";

@@ -22,7 +22,14 @@ jest.mock('../../../../pages/new/Hub/utils/dashboardUtils', () => ({
 // Mock useAuth
 jest.mock('../../../../utils/authService', () => ({
   useAuth: () => ({
-    user: { id: 1, first_name: 'Daniel', last_name: 'Ventura', email: 'admin123@gmail.com', role: 'admin' }
+    user: {
+      id: 1,
+      first_name: 'Daniel',
+      last_name: 'Ventura',
+      email: 'admin123@gmail.com',
+      role: 'admin',
+      permissions: ['documents.view', 'documents.create', 'documents.edit', 'templates.view', 'templates.create', 'templates.edit', 'users.manage'],
+    }
   })
 }));
 

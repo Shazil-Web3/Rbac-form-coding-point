@@ -6,6 +6,8 @@ import type { ServerDependencies } from "../types/serverDependencies";
 import { assertUserTemplateAccess } from "../documents/resourceAccessChecks";
 import { isArchivedStatus, isContentLocked, isNotesOnly, lockViolation, lockedMessage } from "../documents/contentLock";
 import { userHasPermission } from "../access/accessControl";
+import { checkStatusTransitionPermission, requiredResourceActionForTransition } from "../access/statusTransitionPermissions";
+import { canDeleteInStatus, isStatusTransitionAllowed, transitionDeniedMessage } from "../documents/workflowTransitionGuard";
 import { resetWorkflowState, retireParentTemplatesToArchived } from "../documents/workflowStatusHelpers";
 import { syncItemReferences } from "../references/referenceSync";
 import { preferNonSkeletonEditorContent } from "../utils/editorContentGuards";
@@ -596,37 +598,55 @@ app.put('/api/update_template/:templateId', authenticateToken, async (req: Reque
     const templateId = req.params.templateId;
     const userId = req.user!.userId;
 
-    const [isAuthorized, [existingTemplateRows]] = await Promise.all([
-      assertUserTemplateAccess(templateId, userId, pool, 'edit'),
-      pool.execute(
-        'SELECT id, organization_id, name, status, version, revision_parent_id, template_structure, template_approvers FROM templates WHERE id = ?',
-        [templateId]
-      ),
-    ]);
+    const [existingTemplateRows] = await pool.execute(
+      'SELECT id, organization_id, name, notes, status, version, revision_parent_id, template_structure, template_approvers FROM templates WHERE id = ?',
+      [templateId]
+    );
+    const existingTemplate = existingTemplateRows?.[0] || null;
+    const requestedStatus = req.body?.status;
+    const requiredAccess = requestedStatus !== undefined
+      ? requiredResourceActionForTransition(existingTemplate?.status, requestedStatus, 'edit')
+      : 'edit';
+    const isAuthorized = await assertUserTemplateAccess(templateId, userId, pool, requiredAccess);
     if (!isAuthorized) {
-      return res.status(403).json({ success: false, error: 'Access denied' });
+      return res.status(403).json({ success: false, error: 'Access denied', message: 'Access denied' });
     }
 
-    const existingTemplate = existingTemplateRows?.[0] || null;
     const lockReason = lockViolation(existingTemplate?.status, req.body);
     if (lockReason) return res.status(403).json({ success: false, error: lockReason, message: lockReason });
 
-    // Old check: only role 'admin' could publish. Now publishing needs the templates.approve permission (RBAC).
-    // if (req.body?.status === 'published' && req.user?.role !== 'admin') {
-    // Client rule (2026-11-18): only an Admin / Super Admin publishes, an approver does not.
-    if (req.body?.status === 'published' && !(req.user?.isSuperAdmin || req.user?.role === 'admin')) {
-      return res.status(403).json({
-        success: false,
-        error: 'Access denied: only an admin can publish templates.'
-      });
+    const ARCHIVE_PREPARATION_STATUSES = new Set([
+      'archive_draft',
+      'pending_archive_review',
+      'archive_reviewed',
+      'pending_archive_approval',
+      'archived',
+    ]);
+    const canEditTpl = userHasPermission(req.user, 'templates.edit');
+    const canObsoleteTpl = userHasPermission(req.user, 'templates.obsolete');
+    const canCommentTpl = userHasPermission(req.user, 'templates.comment') || userHasPermission(req.user, 'templates.review');
+    const requestedStatusLower = String(requestedStatus ?? '').trim().toLowerCase();
+    const existingStatusLower = String(existingTemplate?.status ?? '').trim().toLowerCase();
+    const isStatusChanging = Boolean(requestedStatus !== undefined && existingTemplate?.status && existingStatusLower !== requestedStatusLower);
+    const isArchiveWorkflowSave =
+      ARCHIVE_PREPARATION_STATUSES.has(requestedStatusLower) ||
+      (requestedStatus === undefined && ARCHIVE_PREPARATION_STATUSES.has(existingStatusLower));
+    const allowedViaObsolete = isArchiveWorkflowSave && canObsoleteTpl;
+    const allowContentMetadataEdits = !allowedViaObsolete || canEditTpl;
+
+    if (existingTemplate?.status && isStatusChanging && !isStatusTransitionAllowed(existingTemplate.status, requestedStatus)) {
+      const msg = transitionDeniedMessage(existingTemplate.status, requestedStatus);
+      return res.status(403).json({ success: false, error: msg, message: msg });
     }
-    // Starting the archive (obsoleting) flow needs the templates.obsolete permission (RBAC matrix row "Obsoleting Template").
-    if (req.body?.status === 'archive_draft' && !userHasPermission(req.user, 'templates.obsolete')) {
-      return res.status(403).json({
-        success: false,
-        message: 'Access denied: your role does not have the templates.obsolete permission needed to start archiving.',
-        error: 'Access denied: your role does not have the templates.obsolete permission needed to start archiving.'
-      });
+
+    if (isStatusChanging) {
+      const permCheck = checkStatusTransitionPermission(req.user, 'template', existingTemplate.status, requestedStatus);
+      if (!permCheck.allowed) {
+        return res.status(403).json({ success: false, error: permCheck.message, message: permCheck.message });
+      }
+    } else if (!canEditTpl && !allowedViaObsolete) {
+      const msg = 'Forbidden: Missing templates.edit permission';
+      return res.status(403).json({ success: false, error: msg, message: msg });
     }
     // Archive entry is blocked while a live revision of this template exists:
     // archiving the parent under an open draft would orphan it and split the chain.
@@ -679,7 +699,7 @@ app.put('/api/update_template/:templateId', authenticateToken, async (req: Reque
     let params = [];
 
     // Handle basic fields
-    if (name !== undefined) {
+    if (name !== undefined && allowContentMetadataEdits) {
       const trimmedName = typeof name === 'string' ? name.trim() : name;
       if (trimmedName && existingTemplate) {
         // Validate name uniqueness against unrelated templates/documents in org
@@ -714,29 +734,29 @@ app.put('/api/update_template/:templateId', authenticateToken, async (req: Reque
       params.push(name);
     }
 
-    if (description !== undefined) {
+    if (description !== undefined && allowContentMetadataEdits) {
       updateParts.push('description = ?');
       params.push(description);
     }
 
-    if (category_id !== undefined) {
+    if (category_id !== undefined && allowContentMetadataEdits) {
       updateParts.push('category_id = ?');
       params.push(category_id);
     }
 
-    if (notes !== undefined) {
+    if (notes !== undefined && (allowContentMetadataEdits || (canCommentTpl && String(notes ?? '') !== String(existingTemplate?.notes ?? '')))) {
       updateParts.push('notes = ?');
       params.push(notes);
     }
 
     // Handle content update — avoid double-encoding if value is already a JSON string from DB
-    if (content !== undefined) {
+    if (content !== undefined && allowContentMetadataEdits) {
       updateParts.push('content = ?');
       params.push(safeJsonStringify(content));
     }
 
     // Handle comments update — avoid double-encoding if value is already a JSON string from DB
-    if (comments !== undefined) {
+    if (comments !== undefined && allowContentMetadataEdits) {
       updateParts.push('comments = ?');
       params.push(safeJsonStringify(comments));
     }
@@ -744,15 +764,15 @@ app.put('/api/update_template/:templateId', authenticateToken, async (req: Reque
     // Handle template structure updates
     let templateStructureUpdates : Record<string, any> = {};
 
-    if (locked_elements !== undefined) {
+    if (locked_elements !== undefined && allowContentMetadataEdits) {
       templateStructureUpdates.locked_elements = locked_elements;
     }
 
-    if (allowAttachments !== undefined) {
+    if (allowAttachments !== undefined && allowContentMetadataEdits) {
       templateStructureUpdates.allowAttachments = allowAttachments;
     }
 
-    if (includeTableOfContents !== undefined) {
+    if (includeTableOfContents !== undefined && allowContentMetadataEdits) {
       templateStructureUpdates.includeTableOfContents = includeTableOfContents;
     }
 
@@ -781,7 +801,7 @@ app.put('/api/update_template/:templateId', authenticateToken, async (req: Reque
     }
 
     // Handle impact update
-    if (impact !== undefined) {
+    if (impact !== undefined && allowContentMetadataEdits) {
       updateParts.push('impact = ?');
       params.push(safeJsonStringify(impact));
     }
@@ -806,12 +826,12 @@ app.put('/api/update_template/:templateId', authenticateToken, async (req: Reque
       params.push(status || 'draft');
     }
 
-    if (version !== undefined) {
+    if (version !== undefined && allowContentMetadataEdits) {
       updateParts.push('version = ?');
       params.push(version || '1');
     }
 
-    if (revision_parent_id !== undefined) {
+    if (revision_parent_id !== undefined && allowContentMetadataEdits) {
       updateParts.push('revision_parent_id = ?');
       // a template can never be its own parent
       params.push((revision_parent_id && String(revision_parent_id) !== String(templateId)) ? revision_parent_id : null);
@@ -955,16 +975,27 @@ app.put('/api/update_template_metadata/:templateId', authenticateToken, async (r
     const templateId = req.params.templateId;
     const userId = req.user!.userId;
 
-    // Notes are not editing: everybody who may see the template may save them (Temporary View stays read-only).
+    // Notes are not editing: users with templates.comment/review may save notes even without templates.edit.
+    const canCommentTpl = userHasPermission(req.user, 'templates.comment') || userHasPermission(req.user, 'templates.review');
+    const canEditTpl = userHasPermission(req.user, 'templates.edit');
     const notesOnly = isNotesOnly(req.body) && req.user!.accessLevel?.key !== 'temporary_view';
+    if (notesOnly && !canCommentTpl) {
+      return res.status(403).json({ success: false, error: 'Forbidden: Missing templates.comment permission' });
+    }
+    if (!notesOnly && !canEditTpl) {
+      return res.status(403).json({ success: false, error: 'Forbidden: Missing templates.edit permission' });
+    }
     const isAuthorized = await assertUserTemplateAccess(templateId, userId, pool, notesOnly ? 'read' : 'edit');
     if (!isAuthorized) {
       return res.status(403).json({ success: false, error: 'Access denied' });
     }
 
-    const [lockRows] = await pool.execute('SELECT status FROM templates WHERE id = ?', [req.params.templateId]);
+    const [lockRows] = await pool.execute('SELECT status, notes FROM templates WHERE id = ?', [req.params.templateId]);
     const lockReason = lockViolation(lockRows?.[0]?.status, req.body);
     if (lockReason) return res.status(403).json({ success: false, error: lockReason, message: lockReason });
+    if (req.body?.notes !== undefined && !canCommentTpl && String(req.body.notes ?? '') !== String(lockRows?.[0]?.notes ?? '')) {
+      return res.status(403).json({ success: false, error: 'Forbidden: Missing templates.comment permission' });
+    }
 
     const { 
       name, 
@@ -1138,7 +1169,14 @@ app.put('/api/update_template_content/:templateId', authenticateToken, async (re
     const { content } = req.body;
     const userId = authUserId;
 
-    const isAuthorized = await assertUserTemplateAccess(templateId, authUserId, pool, 'edit');
+    const canEditTpl = userHasPermission(req.user, 'templates.edit');
+    const canCommentTpl = userHasPermission(req.user, 'templates.comment') || userHasPermission(req.user, 'templates.review');
+    const isCommentOnlyMode = !canEditTpl && canCommentTpl;
+    if (!canEditTpl && !canCommentTpl) {
+      return res.status(403).json({ success: false, error: 'Forbidden: Missing templates.edit or templates.comment permission' });
+    }
+
+    const isAuthorized = await assertUserTemplateAccess(templateId, authUserId, pool, isCommentOnlyMode ? 'comment' : 'edit');
     if (!isAuthorized) {
       return res.status(403).json({ success: false, error: 'Access denied' });
     }
@@ -1309,6 +1347,29 @@ app.put('/api/update_template_content/:templateId', authenticateToken, async (re
     }
 
     // Row 28: while the template is in review only an assigned reviewer may change its content.
+    if (isContentModified && isCommentOnlyMode) {
+      return res.status(403).json({ success: false, error: 'Forbidden: Editing template content requires templates.edit permission' });
+    }
+    if (isCommentOnlyMode) {
+      updatedCommentsData.headerHTML = dbCommentsData.headerHTML || '';
+      updatedCommentsData.footerHTML = dbCommentsData.footerHTML || '';
+      updatedCommentsData.logo = dbCommentsData.logo || null;
+      updatedCommentsData.logoText = dbCommentsData.logoText || '';
+      updatedCommentsData.logoTextRight = dbCommentsData.logoTextRight || '';
+      updatedCommentsData.orientation = dbCommentsData.orientation || 'portrait';
+      updatedCommentsData.paperSize = dbCommentsData.paperSize || 'A4';
+      updatedCommentsData.pagesState = dbCommentsData.pagesState || null;
+      updatedCommentsData.references = dbCommentsData.references || [];
+      updatedCommentsData.manualReferences = dbCommentsData.manualReferences || [];
+      updatedCommentsData.suggestions = dbCommentsData.suggestions || [];
+    }
+    const commentsOrSuggestionsModified =
+      commentActivitySignature(dbCommentsData.comments, dbCommentsData.suggestions) !==
+      commentActivitySignature(updatedCommentsData.comments, updatedCommentsData.suggestions);
+    if (!canCommentTpl && commentsOrSuggestionsModified) {
+      return res.status(403).json({ success: false, error: 'Forbidden: Modifying comments or suggestions requires templates.comment permission' });
+    }
+
     if (isContentModified && !canChangeContentInReview({
       status: dbStatus,
       workflowRaw: dbTemplateApprovers,
@@ -1323,8 +1384,7 @@ app.put('/api/update_template_content/:templateId', authenticateToken, async (re
     // just like when the content changes.
     const reviewerChangedComments =
       isAssignedReviewer(dbTemplateApprovers, userId, saverEmail) &&
-      commentActivitySignature(dbCommentsData.comments, dbCommentsData.suggestions) !==
-        commentActivitySignature(updatedCommentsData.comments, updatedCommentsData.suggestions);
+      commentsOrSuggestionsModified;
 
     // Auto-revert reviewers (client's updated code): only when the content really changed (or a reviewer commented, see
     // above) AND the template is already
@@ -1468,12 +1528,19 @@ app.put('/api/update_content/:templateId', authenticateToken, async (req: Reques
     const templateId = req.params.templateId;
     const userId = req.user!.userId;
 
-    const isAuthorized = await assertUserTemplateAccess(templateId, userId, pool, 'edit');
+    const canEditTpl = userHasPermission(req.user, 'templates.edit');
+    const canCommentTpl = userHasPermission(req.user, 'templates.comment') || userHasPermission(req.user, 'templates.review');
+    const isCommentOnlyMode = !canEditTpl && canCommentTpl;
+    if (!canEditTpl && !canCommentTpl) {
+      return res.status(403).json({ success: false, error: 'Forbidden: Missing templates.edit or templates.comment permission' });
+    }
+
+    const isAuthorized = await assertUserTemplateAccess(templateId, userId, pool, isCommentOnlyMode ? 'comment' : 'edit');
     if (!isAuthorized) {
       return res.status(403).json({ success: false, error: 'Access denied' });
     }
 
-    const [lockRows] = await pool.execute('SELECT status FROM templates WHERE id = ?', [req.params.templateId]);
+    const [lockRows] = await pool.execute('SELECT status, comments, content FROM templates WHERE id = ?', [req.params.templateId]);
     if (isContentLocked(lockRows?.[0]?.status)) return res.status(403).json({ success: false, error: lockedMessage(lockRows[0].status) });
 
     const { comments } = req.body;
@@ -1496,16 +1563,34 @@ app.put('/api/update_content/:templateId', authenticateToken, async (req: Reques
     // Also update the content field if the comments contain content
     let commentsData;
     try {
-      commentsData = JSON.parse(comments);
+      commentsData = typeof comments === 'string' ? JSON.parse(comments) : comments;
     } catch (e) {
       commentsData = { content: "", comments: [] };
     }
 
+    let existingCommentsData: Record<string, any> = {};
+    try {
+      existingCommentsData = lockRows?.[0]?.comments
+        ? (typeof lockRows[0].comments === 'string' ? JSON.parse(lockRows[0].comments) : lockRows[0].comments)
+        : {};
+    } catch (_) {
+      existingCommentsData = {};
+    }
+    const stripSimple = (val: any) => String(val || '').replace(/<[^>]*>/g, '').replace(/&nbsp;/g, ' ').replace(/\s+/g, ' ').trim();
+    const existingBodyText = stripSimple(existingCommentsData?.content || '');
+    const incomingBodyText = stripSimple(commentsData?.content || '');
+    if (isCommentOnlyMode && commentsData?.content && existingBodyText !== incomingBodyText) {
+      return res.status(403).json({ success: false, error: 'Forbidden: Editing template content requires templates.edit permission' });
+    }
+    if (!canCommentTpl && commentActivitySignature(existingCommentsData?.comments, existingCommentsData?.suggestions) !== commentActivitySignature(commentsData?.comments, commentsData?.suggestions)) {
+      return res.status(403).json({ success: false, error: 'Forbidden: Modifying comments or suggestions requires templates.comment permission' });
+    }
+
     // If we have content in the comments data, update both fields
-    if (commentsData && commentsData.content) {
+    if (commentsData && commentsData.content && !isCommentOnlyMode) {
       const [result] = await pool.execute(
         'UPDATE templates SET comments = ?, content = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?',
-        [comments, comments, templateId]
+        [typeof comments === 'string' ? comments : JSON.stringify(comments), typeof comments === 'string' ? comments : JSON.stringify(comments), templateId]
       );
 
       // Check if any rows were affected
@@ -1555,18 +1640,27 @@ app.delete('/api/remove_template/:templateId', authenticateToken, async (req: Re
     const { templateId } = req.params;
     const userId = req.user!.userId;
 
+    if (!userHasPermission(req.user, 'templates.delete_draft')) {
+      return res.status(403).json({ error: 'Forbidden: Missing templates.delete_draft permission' });
+    }
+
     const isAuthorized = await assertUserTemplateAccess(templateId, userId, pool, 'delete');
     if (!isAuthorized) {
       return res.status(403).json({ error: 'Access denied to remove template' });
     }
 
     const [tRows] = await pool.execute('SELECT organization_id, name, version, status FROM templates WHERE id = ?', [templateId]);
-    const tpl = tRows[0] || {};
+    if (!tRows || tRows.length === 0) {
+      return res.status(404).json({ error: 'Template not found' });
+    }
+    const tpl = tRows[0];
+    if (!canDeleteInStatus(tpl.status)) {
+      return res.status(403).json({ error: `Cannot delete a template in status '${tpl.status}'. Pull back to Draft first.` });
+    }
 
-    // Soft delete - Update status to 'inactive'
-    // "Delete" only archives a draft template: it leaves the Draft list and shows in the Archived tab.
+    // Soft delete - Update status to 'archived'
     await pool.execute(
-      "UPDATE templates SET status = 'archived' WHERE status = 'draft' AND id = ?",
+      "UPDATE templates SET status = 'archived', updated_at = CURRENT_TIMESTAMP WHERE id = ?",
       [templateId]
     );
 
@@ -1753,6 +1847,10 @@ app.post('/api/templates/:id/notes', authenticateToken, async (req: Request, res
   try {
     const { id } = req.params;
     const userId = req.user?.userId || req.user?.id;
+    const canCommentTpl = userHasPermission(req.user, 'templates.comment') || userHasPermission(req.user, 'templates.review');
+    if (!canCommentTpl || req.user?.accessLevel?.key === 'temporary_view') {
+      return res.status(403).json({ success: false, error: 'Forbidden: Missing templates.comment permission' });
+    }
 
     const isAuthorized = await assertUserTemplateAccess(id, userId, pool, 'read');
     if (!isAuthorized) {

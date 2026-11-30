@@ -12,3 +12,58 @@ export const hasPermission = (user: AuthUser | null | undefined, permission: str
   const [feature] = permission.split(".");
   return permissions.has(`${feature}.manage`);
 };
+
+export type LifecycleEntity = "template" | "document";
+
+export const getEntityFeature = (entityType: LifecycleEntity | boolean): "templates" | "documents" =>
+  entityType === true || entityType === "template" ? "templates" : "documents";
+
+export const isSuperAdminUser = (user: AuthUser | null | undefined): boolean => {
+  if (!user) return false;
+  const key = String((user as any)?.accessLevel?.key || user.role || "").toLowerCase();
+  return user.isSuperAdmin === true || key === "super_admin";
+};
+
+export const isAdminActor = (user: AuthUser | null | undefined): boolean => {
+  if (!user) return false;
+  if (isSuperAdminUser(user)) return true;
+  const key = String((user as any)?.accessLevel?.key || user.role || "").toLowerCase();
+  return key === "org_admin" || key === "admin" || key === "super_admin";
+};
+
+export const canViewEntity = (user: AuthUser | null | undefined, entityType: LifecycleEntity | boolean): boolean =>
+  hasPermission(user, `${getEntityFeature(entityType)}.view`);
+
+export const canCreateEntity = (user: AuthUser | null | undefined, entityType: LifecycleEntity | boolean): boolean =>
+  hasPermission(user, `${getEntityFeature(entityType)}.create`);
+
+export const canEditEntity = (user: AuthUser | null | undefined, entityType: LifecycleEntity | boolean): boolean =>
+  hasPermission(user, `${getEntityFeature(entityType)}.edit`);
+
+export const canReviewEntity = (user: AuthUser | null | undefined, entityType: LifecycleEntity | boolean): boolean =>
+  hasPermission(user, `${getEntityFeature(entityType)}.review`);
+
+export const canApproveEntity = (user: AuthUser | null | undefined, entityType: LifecycleEntity | boolean): boolean =>
+  hasPermission(user, `${getEntityFeature(entityType)}.approve`);
+
+export const canCommentEntity = (user: AuthUser | null | undefined, entityType: LifecycleEntity | boolean): boolean => {
+  const feature = getEntityFeature(entityType);
+  return (
+    hasPermission(user, `${feature}.comment`) ||
+    (feature === "templates" && hasPermission(user, "templates.review"))
+  );
+};
+
+export const canDeleteOrPullBackEntity = (
+  user: AuthUser | null | undefined,
+  entityType: LifecycleEntity | boolean
+): boolean => {
+  const isTpl = entityType === true || entityType === "template";
+  return hasPermission(user, isTpl ? "templates.delete_draft" : "documents.delete");
+};
+
+export const canObsoleteEntity = (user: AuthUser | null | undefined, entityType: LifecycleEntity | boolean): boolean =>
+  hasPermission(user, `${getEntityFeature(entityType)}.obsolete`);
+
+export const canAccessDocumentFiles = (user: AuthUser | null | undefined): boolean =>
+  hasPermission(user, "documents.file_access");

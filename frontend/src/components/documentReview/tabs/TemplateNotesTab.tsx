@@ -5,6 +5,7 @@ import axios from 'axios';
 import moment from 'moment';
 import type { DashboardItem } from '../../../pages/new/Hub/hubTypes';
 import type { AuthUser } from '../../../types';
+import { canCommentEntity, isAdminActor } from '../../../utils/permissions';
 
 const getAuthToken = () => {
   try {
@@ -129,17 +130,9 @@ const TemplateNotesTab = ({ parsedTemplate, associationType = 'template', curren
   const userEmail = activeUser.email || '';
   const userRole = activeUser.role || 'Member';
 
-  // Strictly check if the active user has administrator privileges
-  const isAdmin = Boolean(
-    activeUser && (
-      String(activeUser.role || '').toLowerCase() === 'admin' ||
-      String(activeUser.role || '').toLowerCase() === 'superadmin' ||
-      activeUser.is_admin === true ||
-      activeUser.isAdmin === true ||
-      activeUser.role === 1 ||
-      activeUser.role === '1'
-    )
-  );
+  const canCommentNotes = canCommentEntity(activeUser as AuthUser, associationType === 'template');
+  const notesReadOnly = Boolean(readOnly) || !canCommentNotes;
+  const isAdmin = isAdminActor(activeUser as AuthUser);
 
   // Keep local notes in sync when parsedTemplate.notes changes externally
   useEffect(() => {
@@ -192,7 +185,7 @@ const TemplateNotesTab = ({ parsedTemplate, associationType = 'template', curren
   };
 
   const handleAddNote = () => {
-    if (!currentInput.trim()) return;
+    if (notesReadOnly || !currentInput.trim()) return;
 
     const displayName = (activeUser.first_name ? `${activeUser.first_name} ${activeUser.last_name || ''}`.trim() : activeUser.name) || userEmail || 'User';
 
@@ -216,6 +209,7 @@ const TemplateNotesTab = ({ parsedTemplate, associationType = 'template', curren
   };
 
   const handleDeleteNote = (noteId: string | number) => {
+    if (notesReadOnly) return;
     const noteToDelete = notesList.find(n => n.id === noteId);
     const isNoteAuthor = noteToDelete && (
       (noteToDelete.user?.id && (String(noteToDelete.user.id) === String(activeUser.id || activeUser.userId))) ||
@@ -278,7 +272,7 @@ const TemplateNotesTab = ({ parsedTemplate, associationType = 'template', curren
           value={currentInput}
           onChange={(e) => setCurrentInput(e.target.value)}
           placeholder={`Type a note or remark as ${userEmail || 'User'}...`}
-          disabled={readOnly}
+          disabled={notesReadOnly}
           style={{ borderRadius: 6, marginBottom: 8, color: '#000000' }}
           onKeyDown={(e) => {
             if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
@@ -298,7 +292,7 @@ const TemplateNotesTab = ({ parsedTemplate, associationType = 'template', curren
             size="small" 
             icon={<SendOutlined />}
             onClick={handleAddNote}
-            disabled={!currentInput.trim() || readOnly}
+            disabled={!currentInput.trim() || notesReadOnly}
           >
             Add Note
           </Button>
@@ -327,7 +321,7 @@ const TemplateNotesTab = ({ parsedTemplate, associationType = 'template', curren
               (item.user.id && (String(item.user.id) === String(activeUser.id || activeUser.userId))) ||
               (item.user.email && String(item.user.email).toLowerCase() === String(userEmail).toLowerCase())
             );
-            const canDelete = isAdmin || isNoteAuthor;
+            const canDelete = !notesReadOnly && (isAdmin || isNoteAuthor);
 
             return (
               <List.Item
@@ -360,7 +354,7 @@ const TemplateNotesTab = ({ parsedTemplate, associationType = 'template', curren
                       <ClockCircleOutlined style={{ marginRight: 4, color: '#000000' }} />
                       {item.timestamp ? moment(item.timestamp).format('MMM D, YYYY h:mm A') : 'Just now'}
                     </span>
-                    {canDelete && !readOnly && (
+                    {canDelete && (
                       <Tooltip title="Delete this note">
                         <Button 
                           type="text" 

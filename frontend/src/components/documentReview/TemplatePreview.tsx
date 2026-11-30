@@ -38,6 +38,7 @@ import type { PreviewApprover, PreviewCategory } from './previewItemTypes';
 import ReviewPendingModal from './modals/ReviewPendingModal';
 import { useDirectApprovalWarning } from '../shared/DirectApprovalWarning';
 import { defaultDueDatePickerValue } from '../../utils/defaultDueDate';
+import { canCommentEntity, canEditEntity, hasPermission, isAdminActor } from '../../utils/permissions';
 
 // Lock content for the whole in-progress lifecycle (sent for review/approval through
 // published) — matching what EditDocumentHub already does for documents. A rejected
@@ -115,7 +116,9 @@ const TemplatePreview = ({
     (participant) => String(participant?.status || '').toLowerCase() === 'rejected'
   );
   const isLockedWorkflowStatus = LOCKED_TEMPLATE_STATUSES.includes(templateStatus) && !hasUnresolvedRejection;
-  const isReadOnly = readOnly || isLockedWorkflowStatus;
+  const canEditTpl = canEditEntity(currentUser, 'template');
+  const canCommentTpl = canCommentEntity(currentUser, 'template');
+  const isReadOnly = readOnly || isLockedWorkflowStatus || !canEditTpl;
   // Review stage: open, but only an assigned reviewer may type (see utils/reviewerEditAccess.ts). Only the editor uses this.
   const contentLocked = isReadOnly || isLockedByReviewStage(parsedTemplate, currentUser);
 
@@ -210,7 +213,7 @@ const TemplatePreview = ({
     emitSuggestionAdd,
     emitSuggestionUpdate,
     emitSuggestionDelete
-  } = useTemplateContent(parsedTemplate, initialData, currentUser, pagesContainerRef, setParsedTemplate);
+  } = useTemplateContent(parsedTemplate, initialData, currentUser, pagesContainerRef, setParsedTemplate, contentLocked);
 
 
 
@@ -233,7 +236,8 @@ const TemplatePreview = ({
   }, [parsedTemplate?.status]);
 
   const isAuthor = currentUser && parsedTemplate ? String(currentUser.id) === String(parsedTemplate.created_by) : false;
-  const canEditAttachments = Boolean((isAuthor || (currentUser && currentUser.role === 'admin')) && ['draft', 'pending_revision'].includes(parsedTemplate?.status));
+  const isAdminUser = isAdminActor(currentUser);
+  const canEditAttachments = Boolean(!readOnly && (isAuthor || isAdminUser) && canEditTpl && ['draft', 'pending_revision'].includes(parsedTemplate?.status));
   const canEditReferences = canEditAttachments; // Same logic as attachments
 
   // Handlers for workflow
@@ -467,6 +471,7 @@ const TemplatePreview = ({
                     isApproving={isApproving}
                     isRejecting={isRejecting}
                     readOnly={contentLocked}
+                    canComment={canCommentTpl}
                   />
                 </TabPane>
 
@@ -496,6 +501,7 @@ const TemplatePreview = ({
                      users={users}
                      getCurrentUsersToShow={getCurrentUsersToShow}
                      isAuthor={isAuthor}
+                     isAdmin={isAdminUser}
                      updateMetadata={updateMetadata}
                    />
                 </TabPane>
@@ -513,6 +519,7 @@ const TemplatePreview = ({
                       parsedTemplate={parsedTemplate} 
                       associationType="template"
                       currentUser={currentUser}
+                      readOnly={['archived', 'old'].includes(templateStatus) || !canCommentTpl}
                       onNotesChange={(newNotes) => setParsedTemplate(prev => ({ ...prev, notes: newNotes }))}
                     />
                   </TabPane>
@@ -535,7 +542,7 @@ const TemplatePreview = ({
                     />
                   </TabPane>
 
-                  {(isAuthor || (currentUser && currentUser.role === 'admin')) && (
+                  {(isAuthor || isAdminUser) && (hasPermission(currentUser, 'templates.create') || canEditTpl) && (
                     <TabPane tab="Review" key="review">
                       <TemplateReviewTab 
                         parsedTemplate={parsedTemplate}

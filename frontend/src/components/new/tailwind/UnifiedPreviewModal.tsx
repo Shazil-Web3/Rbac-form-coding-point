@@ -33,7 +33,7 @@ import type { AuthUser } from '../../../types';
 import type { PreviewActionHandler, PreviewItem, PreviewStage } from './UnifiedPreviewModal/previewTypes';
 import { getDocument } from '../../../api/documents';
 import { getTemplate } from '../../../api/templates';
-import { hasPermission } from '../../../utils/permissions';
+import { canApproveEntity, canReviewEntity, isAdminActor } from '../../../utils/permissions';
 
 // ─── Stage detection ────────────────────────────────────────────────────────
 
@@ -160,13 +160,21 @@ export default function UnifiedPreviewModal({ visible, item, onClose, onEdit, on
     if (!effectiveItem || !user?.id) return false;
 
     const status = String(effectiveItem.status || '').toLowerCase();
-    // Admins can always review/approve for standard workflows, but NOT for archive requests unless explicitly assigned
-    // Old: if (user.role === 'admin' && status !== 'pending_archive_approval' && status !== 'pending_archive_review') return true;
-    // Now: whoever holds the review or approve row of the matrix for this kind of item.
-    const reviewKind = effectiveItem.itemType === 'template' ? 'templates' : 'documents';
-    if ((hasPermission(user, `${reviewKind}.review`) || hasPermission(user, `${reviewKind}.approve`)) && status !== 'pending_archive_approval' && status !== 'pending_archive_review') return true;
+    const isTpl = effectiveItem.itemType === 'template';
+    const isReviewStage = status === 'pending_review' || status === 'pending_archive_review';
+    const isApprovalStage = status === 'pending_approval' || status === 'pending_archive_approval';
+    if (!isReviewStage && !isApprovalStage) return false;
 
-    const raw = effectiveItem.itemType !== 'template' ? effectiveItem.approvers : effectiveItem.template_approvers;
+    const hasStagePerm = isReviewStage ? canReviewEntity(user, isTpl) : canApproveEntity(user, isTpl);
+    if (!hasStagePerm) return false;
+
+    // Admins with stage permission can review/approve standard workflows without explicit assignment,
+    // but archive requests require explicit assignment.
+    if (isAdminActor(user) && status !== 'pending_archive_approval' && status !== 'pending_archive_review') {
+      return true;
+    }
+
+    const raw = isTpl ? effectiveItem.template_approvers : effectiveItem.approvers;
     if (!raw) return false;
     try {
       const parsed = typeof raw === 'string' ? JSON.parse(raw) : raw;
@@ -181,11 +189,7 @@ export default function UnifiedPreviewModal({ visible, item, onClose, onEdit, on
         return Boolean(idMatch || emailMatch);
       };
 
-      if (status === 'pending_review' || status === 'pending_archive_review') {
-        return reviewers.some(matchesUser);
-      } else if (status === 'pending_approval' || status === 'pending_archive_approval') {
-        return approvers.some(matchesUser);
-      }
+      return isReviewStage ? reviewers.some(matchesUser) : approvers.some(matchesUser);
     } catch (_) { }
     return false;
   })();

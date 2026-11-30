@@ -65,7 +65,7 @@ describe('ApproverAvatars & Teams Header & Reassign Modal Tests', () => {
         items={items}
         activeTab="In Progress"
         onAction={jest.fn()}
-        currentUser={{ id: 1, role: 'admin' }}
+        currentUser={{ id: 1, role: 'admin', permissions: ['tasks.reassign_others'] }}
         onTogglePin={jest.fn()}
         onProgressChange={jest.fn()}
         getDisplayCategory={() => 'General'}
@@ -251,7 +251,7 @@ describe('ApproverAvatars & Teams Header & Reassign Modal Tests', () => {
         items={items}
         activeTab="In Progress"
         onAction={jest.fn()}
-        currentUser={{ id: 55, role: 'author' }}
+        currentUser={{ id: 55, role: 'author', permissions: ['tasks.reassign_others'] }}
         onTogglePin={jest.fn()}
         onProgressChange={jest.fn()}
         getDisplayCategory={() => 'General'}
@@ -301,7 +301,7 @@ describe('ApproverAvatars & Teams Header & Reassign Modal Tests', () => {
         onClose={onClose}
         targetUser={targetUser}
         item={item}
-        currentUser={{ id: 1, role: 'admin' }}
+        currentUser={{ id: 1, role: 'admin', permissions: ['tasks.reassign_others'] }}
         users={users}
         departments={[{ id: 1, name: 'Engineering', manager: 20 }]}
         onSuccess={onSuccess}

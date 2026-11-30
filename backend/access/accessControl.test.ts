@@ -11,6 +11,8 @@ import {
 } from "./accessControl";
 import { classifySocketEvent } from "../collaboration";
 import { BUILTIN_PERMISSIONS } from "../rbac/rbacCatalog";
+import { evaluateDynamicRoutePermission } from "../middleware/authenticateToken";
+import { checkStatusTransitionPermission } from "./statusTransitionPermissions";
 
 test('permission checks honor exact grants and feature-level manage grants', () => {
   assert.equal(canAccess(['documents.create'], 'documents', 'create'), true);
@@ -232,4 +234,53 @@ test('getEffectiveAccessCached deduplicates concurrent lookups for the same user
   // Only one access lookup wave (users + activeGrants + expiredTemp = 3 queries) instead of 5x3=15.
   assert.equal(queryCount, 3);
   clearEffectiveAccessCache();
+});
+
+test('classifySocketEvent routes addDocElements and comment events to review and content edits to edit', () => {
+  assert.deepEqual(classifySocketEvent('addDocElements'), { feature: 'documents', action: 'review' });
+  assert.deepEqual(classifySocketEvent('updateTemplateComment'), { feature: 'templates', action: 'review' });
+  assert.deepEqual(classifySocketEvent('textChange'), { feature: 'documents', action: 'edit' });
+  assert.deepEqual(classifySocketEvent('updateTemplateContent'), { feature: 'templates', action: 'edit' });
+});
+
+test('archive workflow updates via update_template and update_document pass with obsolete without edit', () => {
+  const fullTemplateArchiveReq = {
+    method: 'PUT',
+    path: '/api/update_template/3d06dacd-d12f-48d4-96d3-f57378d89140',
+    body: {
+      name: 'oiyoiyou',
+      content: '<p>Body</p>',
+      template_approvers: { reviewers: [{ userId: 7 }], approvers: [] },
+      status: 'pending_archive_review'
+    }
+  } as any;
+  assert.equal(evaluateDynamicRoutePermission(fullTemplateArchiveReq, ['templates.obsolete']), true);
+  assert.equal(evaluateDynamicRoutePermission(fullTemplateArchiveReq, ['templates.view']), false);
+
+  const fullDocArchiveReq = {
+    method: 'PUT',
+    path: '/api/update_document/doc-99',
+    body: {
+      title: 'Policy',
+      content: '{}',
+      approvers: { reviewers: [], approvers: [{ userId: 8 }] },
+      status: 'archive_draft'
+    }
+  } as any;
+  assert.equal(evaluateDynamicRoutePermission(fullDocArchiveReq, ['documents.obsolete']), true);
+  assert.equal(evaluateDynamicRoutePermission(fullDocArchiveReq, ['documents.view']), false);
+
+  // Regular non-archive full updates still defer to route table (.edit)
+  assert.equal(
+    evaluateDynamicRoutePermission(
+      { method: 'PUT', path: '/api/update_template/12', body: { name: 'X', content: 'Y', status: 'draft' } } as any,
+      ['templates.obsolete']
+    ),
+    null
+  );
+
+  const reviewerWithoutEdit = { isSuperAdmin: false, permissions: ['templates.obsolete', 'documents.obsolete'] };
+  assert.equal(checkStatusTransitionPermission(reviewerWithoutEdit, 'template', 'published', 'archive_draft').allowed, true);
+  assert.equal(checkStatusTransitionPermission(reviewerWithoutEdit, 'template', 'published', 'pending_archive_review').allowed, true);
+  assert.equal(checkStatusTransitionPermission(reviewerWithoutEdit, 'document', 'published', 'pending_archive_approval').allowed, true);
 });

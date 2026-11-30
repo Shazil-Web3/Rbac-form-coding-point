@@ -7,8 +7,9 @@ import type { RelatedDocumentSummary } from '../../../../../api/documents';
 import RelatedDocumentsField from './tabs/RelatedDocumentsField';
 import { successAlert, errorAlert, toastAlert, warningAlert } from '../../../../../utils/alerts';
 import { getMissingMandatoryDepartments } from '../../../../../utils/mandatoryApprovers';
-import { Card, Form, Input, Button, Select, DatePicker, Row, Col, Tag, Typography, Alert, Tabs, Badge, Dropdown, Tooltip, message, Empty, Table, Radio, Modal } from 'antd';
+import { Card, Form, Input, Button, Select, DatePicker, Row, Col, Tag, Typography, Alert, Tabs, Badge, Dropdown, Tooltip, message, Empty, Table, Radio, Modal, ConfigProvider } from 'antd';
 import { PlusOutlined, CloseOutlined, FileTextOutlined, FileTextTwoTone, TeamOutlined as TeamOutlinedTwo, EditOutlined, FileSearchOutlined, LeftOutlined, RightOutlined, DownOutlined, InfoCircleOutlined, SaveOutlined, PaperClipOutlined, BookOutlined, TeamOutlined, MessageOutlined, ArrowLeftOutlined } from '@ant-design/icons';
+import { canCommentEntity, canEditEntity } from '../../../../../utils/permissions';
 import UnifiedTextEditor from '../../../../TipTapEditor/EditorSwitch';
 import { stripCommentHighlights, countBlanksInHtml } from '../../../../../utils/templateUtils';
 import { useAutoSave } from '../Templates/CreateTemplate/hooks/useAutoSave';
@@ -283,11 +284,14 @@ interface ReviseDocumentProps {
   departments?: AccountDepartment[];
   onCancel: () => void;
   onSuccess?: () => void;
+  readOnly?: boolean;
 }
 
-const ReviseDocument = ({ fetchUserData, document, user, users, templates, departments = [], onCancel, onSuccess }: ReviseDocumentProps) => {
+const ReviseDocument = ({ fetchUserData, document, user, users, templates, departments = [], onCancel, onSuccess, readOnly = false }: ReviseDocumentProps) => {
   const [form] = Form.useForm();
   const navigate = useNavigate();
+  const canEditDoc = !readOnly && canEditEntity(user, 'document');
+  const canCommentDoc = canCommentEntity(user, 'document');
 
   // Set below once the save hooks exist: saves what was typed before the page is left.
   const saveBeforeLeaveRef = useRef<(() => Promise<boolean>) | null>(null);
@@ -948,6 +952,7 @@ const ReviseDocument = ({ fetchUserData, document, user, users, templates, depar
 
   // eslint-disable-next-line react-hooks/exhaustive-deps -- intentional: the effect/callback runs on the listed values only (adding the rest would change when it runs)
   const persistDocument = async (docStatus: string, isAutoSave: boolean, overrideContent: DocumentContentData | null) => {
+    if (!canEditDoc) return false;
     if (!user || creatorId == null) {
       if (!isAutoSave) errorAlert('Not signed in', 'You must be logged in to save.');
       return false;
@@ -1155,6 +1160,7 @@ const ReviseDocument = ({ fetchUserData, document, user, users, templates, depar
 
   saveBeforeLeaveRef.current = async () => {
     debouncedSave.cancel();
+    if (!canEditDoc) return true;
     // the editor hands its last change to the parent ~150ms after typing
     await new Promise((resolve) => setTimeout(resolve, 250));
     return persistDocument('draft', true, contentDataRef.current || contentData);
@@ -1207,11 +1213,13 @@ const ReviseDocument = ({ fetchUserData, document, user, users, templates, depar
       >
         Next <RightOutlined />
       </Button>
+      {canEditDoc && (
       <Dropdown menu={{ items: docMenuItems }} placement="bottomRight">
         <Button size="small" type="primary">
           Update Document <DownOutlined />
         </Button>
       </Dropdown>
+      )}
       <Tooltip title="Back" placement="left"
       getPopupContainer={(trigger) => trigger.parentElement || window.document.body}>
         <Button 
@@ -1552,6 +1560,8 @@ const ReviseDocument = ({ fetchUserData, document, user, users, templates, depar
             <UnifiedTextEditor
               isActive={activeTab === "content"}
               mode="create"
+              readOnly={!canEditDoc}
+              canComment={canCommentDoc}
               isDocument={true}
               document={document}
               status={document?.status}
@@ -1580,6 +1590,23 @@ const ReviseDocument = ({ fetchUserData, document, user, users, templates, depar
                 })
               }
               onContentChange={(changeData: Record<string, unknown>) => {
+                if (!canEditDoc) {
+                  if (changeData.source === 'comment-system') {
+                    const targetDocId = currentDocumentIdRef.current || currentDocumentId || document?.document_id;
+                    if (canCommentDoc && targetDocId) {
+                      const payload = {
+                        ...(contentDataRef.current || contentData || {}),
+                        comments: changeData?.comments ?? contentData?.comments ?? [],
+                      };
+                      void apiClient.put(`/api/update_document_content/${targetDocId}`, {
+                        content: (contentDataRef.current || contentData)?.content || '',
+                        comments: JSON.stringify(payload),
+                        userId: user?.id
+                      }).catch((err) => console.error('Document comment save failed:', err));
+                    }
+                  }
+                  return;
+                }
                 contentDataRef.current = { ...(contentDataRef.current || {}), ...changeData };
                 setContentData((prev) => {
                   const safePrev = prev && typeof prev === 'object' ? prev : {};
@@ -1620,7 +1647,7 @@ const ReviseDocument = ({ fetchUserData, document, user, users, templates, depar
                       <FileTextTwoTone /> Basic Info
                     </Badge>
                   ),
-                  children: renderBasicInfoTab()
+                  children: <ConfigProvider componentDisabled={!canEditDoc}>{renderBasicInfoTab()}</ConfigProvider>
                 },
                 {
                   key: "tasks",
@@ -1629,7 +1656,7 @@ const ReviseDocument = ({ fetchUserData, document, user, users, templates, depar
                       <FileTextOutlined /> Tasks
                     </Badge>
                   ),
-                  children: renderTasksTab()
+                  children: <ConfigProvider componentDisabled={!canEditDoc}>{renderTasksTab()}</ConfigProvider>
                 },
                 {
                   key: "approvers",
@@ -1645,7 +1672,7 @@ const ReviseDocument = ({ fetchUserData, document, user, users, templates, depar
                       departments={departments}
                       users={users}
                       getCurrentUsersToShow={getCurrentUsersToShow}
-                      isAuthor={true}
+                      isAuthor={canEditDoc}
                       updateMetadata={updateMetadata}
                       workflowApprovers={documentWorkflowApprovers}
                       setWorkflowApprovers={setDocumentWorkflowApprovers}
@@ -1675,7 +1702,8 @@ const ReviseDocument = ({ fetchUserData, document, user, users, templates, depar
                     <TemplateNotesTab 
                       parsedTemplate={document} 
                       associationType="document" 
-                      currentUser={user} 
+                      currentUser={user}
+                      readOnly={!canCommentDoc}
                       onNotesChange={(newNotes: string) => form.setFieldsValue({ notes: newNotes })}
                     />
                   )
@@ -1691,7 +1719,7 @@ const ReviseDocument = ({ fetchUserData, document, user, users, templates, depar
                     <AttachmentsTab
                       associationType="document"
                       associationId={currentDocumentId || document?.document_id}
-                      canEdit={true}
+                      canEdit={canEditDoc}
                     />
                   )
                 },
@@ -1720,7 +1748,7 @@ const ReviseDocument = ({ fetchUserData, document, user, users, templates, depar
                           return { ...safePrev, manualReferences: refs };
                         });
                       }}
-                      canEdit={true}
+                      canEdit={canEditDoc}
                     />
                   )
                 },
