@@ -2,7 +2,8 @@ import {
   canReassignWorkflowPerson,
   isItemCreator,
   isUserAssignedToItem,
-  computeItemDetailsAndFilter
+  computeItemDetailsAndFilter,
+  getHubStatusLabel
 } from '../dashboardUtils';
 
 const reviewerGabe = { userId: 7, email: 'gabe@x.com', status: 'pending' };
@@ -63,5 +64,24 @@ describe('items the user handed over disappear from their list', () => {
   test('still shown when it is not', () => {
     const shown = computeItemDetailsAndFilter(item, 'template', { ...options, reassignedIds: new Set() });
     expect(shown).not.toBeNull();
+  });
+});
+
+describe('archiving items show exclusively under Archived tab with clear stage labels', () => {
+  test('archive-flow statuses are excluded from In Progress and included in Archived', () => {
+    const statuses = ['archive_draft', 'pending_archive_review', 'archive_reviewed', 'pending_archive_approval'];
+    for (const status of statuses) {
+      const archivingItem = { ...item, status, created_by: owner.id };
+      expect(computeItemDetailsAndFilter(archivingItem, 'template', { activeTab: 'In Progress', currentUser: owner })).toBeNull();
+      expect(computeItemDetailsAndFilter(archivingItem, 'template', { activeTab: 'Archived', currentUser: owner })).not.toBeNull();
+    }
+  });
+
+  test('getHubStatusLabel distinguishes every archive stage instead of collapsing to ARCHIVING', () => {
+    expect(getHubStatusLabel('archive_draft')).toBe('ARCHIVE DRAFT');
+    expect(getHubStatusLabel('pending_archive_review')).toBe('ARCHIVE REVIEW');
+    expect(getHubStatusLabel('archive_reviewed')).toBe('ARCHIVE REVIEWED');
+    expect(getHubStatusLabel('pending_archive_approval')).toBe('ARCHIVE APPROVAL');
+    expect(getHubStatusLabel('archived')).toBe('ARCHIVED');
   });
 });

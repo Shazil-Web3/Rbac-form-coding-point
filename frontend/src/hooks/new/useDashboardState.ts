@@ -913,7 +913,7 @@ export default function useDashboardState(
     // (also View Only users: the backend only sends them published items, and counters must match the list)
     {
       const _status = (item.status || '').toLowerCase();
-      if (_status === 'published' || _status === 'active' || _status === 'pending_revision') return true;
+      if (_status === 'published' || _status === 'active' || _status === 'pending_revision' || _status === 'archived' || _status === 'old') return true;
     }
     const raw = item.approvers || item.template_approvers;
     if (raw) {
@@ -982,9 +982,9 @@ export default function useDashboardState(
         const s = (item.status || '').toLowerCase();
         let match = false;
         if (tabName === 'Draft') match = s === 'draft' || s === 'archive_draft';
-        else if (tabName === 'In Progress') match = ['draft', 'archive_draft', 'pending', 'pending_review', 'pending_approval', 'reviewed', 'approved', 'pending_archive_review', 'archive_reviewed', 'pending_archive_approval'].includes(s);
+        else if (tabName === 'In Progress') match = ['draft', 'pending', 'pending_review', 'pending_approval', 'reviewed', 'approved'].includes(s);
         else if (tabName === 'Published') match = s === 'published' || s === 'active' || s === 'pending_revision';
-        else if (tabName === 'Archived') match = s === 'archived' || s === 'old' || s === 'pending_archive_approval' || s === 'pending_archive_review' || s === 'archive_reviewed';
+        else if (tabName === 'Archived') match = ['archived', 'old', 'archive_draft', 'pending_archive_approval', 'pending_archive_review', 'archive_reviewed'].includes(s);
         
         if (!match || !countsAsVisible(item, type)) return false;
 

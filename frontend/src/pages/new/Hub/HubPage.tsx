@@ -200,7 +200,7 @@ export default function HubPage({ initialType, initialActiveTab }: HubPageProps)
           onSortChange={state.setSortBy}
           viewAllReadOnly={state.viewAllReadOnly}
           onViewAllReadOnlyChange={state.setViewAllReadOnly}
-          showReadOnlyToggle={state.activeTab === 'In Progress' && canUseViewAll}
+          showReadOnlyToggle={(state.activeTab === 'In Progress' || state.activeTab === 'Archived') && canUseViewAll}
         />
 
         {!isScopedExternal && (hasPermission(user, 'documents.view') || (!isAuditor && hasPermission(user, 'templates.view'))) && (

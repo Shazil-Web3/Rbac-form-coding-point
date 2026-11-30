@@ -56,15 +56,15 @@ export default function DashboardTable({
           <tr>
             {/* Dedicated Icon Column */}
             <th className={`${cellPadding} py-3 text-xs font-semibold text-on-surface-variant w-[4%]`}></th>
-            <th className={`${cellPadding} py-3 text-xs font-semibold text-on-surface-variant ${activeTab === 'In Progress' ? 'w-[16%]' : 'w-[26%]'}`}>Title</th>
+            <th className={`${cellPadding} py-3 text-xs font-semibold text-on-surface-variant ${activeTab === 'In Progress' ? 'w-[16%]' : activeTab === 'Archived' ? 'w-[22%]' : 'w-[26%]'}`}>Title</th>
             {activeTab === 'In Progress' && (
               <th className={`${cellPadding} py-3 text-xs font-semibold text-on-surface-variant w-[10%]`}>Received At</th>
             )}
-            {activeTab === 'In Progress' && (
-              <th className={`${cellPadding} py-3 text-xs font-semibold text-on-surface-variant w-[8%]`}>Status</th>
+            {(activeTab === 'In Progress' || activeTab === 'Archived') && (
+              <th className={`${cellPadding} py-3 text-xs font-semibold text-on-surface-variant ${activeTab === 'Archived' ? 'w-[10%]' : 'w-[8%]'}`}>Status</th>
             )}
-            <th className={`${cellPadding} py-3 text-xs font-semibold text-on-surface-variant ${activeTab === 'In Progress' ? 'w-[10%]' : 'w-[10%]'}`}>Category</th>
-            <th className={`${cellPadding} py-3 text-xs font-semibold text-on-surface-variant ${activeTab === 'In Progress' ? 'w-[10%]' : 'w-[11%]'}`}>Created By</th>
+            <th className={`${cellPadding} py-3 text-xs font-semibold text-on-surface-variant ${activeTab === 'Archived' ? 'w-[9%]' : 'w-[10%]'}`}>Category</th>
+            <th className={`${cellPadding} py-3 text-xs font-semibold text-on-surface-variant ${activeTab === 'In Progress' ? 'w-[10%]' : activeTab === 'Archived' ? 'w-[10%]' : 'w-[11%]'}`}>Created By</th>
 
             {activeTab === 'In Progress' && (
               <>
@@ -82,12 +82,13 @@ export default function DashboardTable({
 
             {activeTab === 'Archived' && (
               <>
-                <th className="px-4 py-3 text-xs font-semibold text-on-surface-variant w-[20%]">Content</th>
-                <th className="px-4 py-3 text-xs font-semibold text-on-surface-variant w-[15%]">Archived Date</th>
+                <th className="px-4 py-3 text-xs font-semibold text-on-surface-variant w-[14%]">Content</th>
+                <th className="px-4 py-3 text-xs font-semibold text-on-surface-variant w-[10%]">Teams</th>
+                <th className="px-4 py-3 text-xs font-semibold text-on-surface-variant w-[10%]">Archived Date</th>
               </>
             )}
 
-            <th className={`${cellPadding} py-3 text-xs font-semibold text-on-surface-variant text-right ${activeTab === 'In Progress' ? 'w-[11%]' : 'w-[8%]'} whitespace-nowrap`}>Actions</th>
+            <th className={`${cellPadding} py-3 text-xs font-semibold text-on-surface-variant text-right ${activeTab === 'In Progress' || activeTab === 'Archived' ? 'w-[11%]' : 'w-[8%]'} whitespace-nowrap`}>Actions</th>
           </tr>
         </thead>
         <tbody className="divide-y divide-outline-variant/30">
@@ -193,7 +194,7 @@ export default function DashboardTable({
                   </td>
                 )}
 
-                {activeTab === 'In Progress' && (
+                {(activeTab === 'In Progress' || activeTab === 'Archived') && (
                   <td className={`${cellPadding} py-3 align-middle`}>
                     <div className="flex flex-col gap-0.5 items-start">
                       {statusLabel.split(' ').map((word, wIdx) => (
@@ -263,6 +264,19 @@ export default function DashboardTable({
                   <>
                     <td className={`${cellPadding} py-3 text-[13px] font-normal text-on-surface-variant max-w-[200px] truncate`}>
                       {getContentPreviewText(item)}
+                    </td>
+                    <td className={`${cellPadding} py-3 align-middle overflow-visible relative hover:z-20`}>
+                      <div className="overflow-visible">
+                        {(!isArchiveFlow || item.status === 'archive_draft') ? (
+                          <span className="text-on-surface-variant/60 text-xs italic">—</span>
+                        ) : (
+                          <ApproverAvatars
+                            approvers={isTemplate ? getApproversForTemplate(item) : getApproversForDoc(item)}
+                            canReassign={(app) => canReassignWorkflowPerson(currentUser, item, app)}
+                            onReassign={onReassign ? (app) => onReassign(app, item) : undefined}
+                          />
+                        )}
+                      </div>
                     </td>
                     <td className={`${cellPadding} py-3 text-[13px] font-normal text-on-surface-variant`}>
                       <div className="font-bold text-[12px] text-on-surface">{displayDate}</div>
@@ -402,7 +416,43 @@ export default function DashboardTable({
                     )}
 
                     {activeTab === 'Archived' && (
-                      (item.status === 'pending_archive_approval' || item.status === 'pending_archive_review') ? (
+                      item.status === 'archive_draft' ? (
+                        canResume ? (
+                          <button
+                            onClick={() => onAction('archive_edit', item.id!, item.itemType)}
+                            className="p-1.5 bg-amber-600 hover:bg-amber-700 text-white rounded-lg flex items-center justify-center transition-colors shadow-sm"
+                            title="Edit Archive Draft"
+                          >
+                            <span className="material-symbols-outlined text-[16px]">inventory_2</span>
+                          </button>
+                        ) : canViewRow ? (
+                          <button
+                            onClick={() => onAction('preview', item.id!, item.itemType)}
+                            className="p-1.5 hover:bg-surface-container-high rounded-lg text-on-surface-variant/60 transition-colors"
+                            title="View Draft"
+                          >
+                            <span className="material-symbols-outlined text-[16px]">visibility</span>
+                          </button>
+                        ) : null
+                      ) : item.status === 'archive_reviewed' ? (
+                        (!isAuditor && !isConsultant && !viewAllLocked && canObsoleteRow && (isOwner || isAdminRole || isInvolved)) ? (
+                          <button
+                            onClick={() => onAction('archive_edit', item.id!, item.itemType)}
+                            className="p-1.5 bg-amber-600 hover:bg-amber-700 text-white rounded-lg flex items-center justify-center transition-colors shadow-sm"
+                            title="Submit for Archive Approval"
+                          >
+                            <span className="material-symbols-outlined text-[16px]">inventory_2</span>
+                          </button>
+                        ) : canViewRow ? (
+                          <button
+                            onClick={() => onAction('preview', item.id!, item.itemType)}
+                            className="p-1.5 hover:bg-surface-container-high rounded-lg text-on-surface-variant/60 transition-colors"
+                            title="View File"
+                          >
+                            <span className="material-symbols-outlined text-[16px]">visibility</span>
+                          </button>
+                        ) : null
+                      ) : (item.status === 'pending_archive_approval' || item.status === 'pending_archive_review') ? (
                         (() => {
                           const isReview = item.status === 'pending_archive_review';
                           const hasArchiveStagePerm = isReview ? canReviewRow : canApproveRow;

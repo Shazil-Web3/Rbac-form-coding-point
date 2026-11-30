@@ -146,15 +146,21 @@ export const formatId = (id: string | number | undefined, type?: string) => {
   return `${prefix}-${cleanStr.substring(0, 8).toUpperCase()}`;
 };
 
-/** Archive-flow statuses shown under the single "ARCHIVING" pill in Hub lists. */
+/** Archive-flow statuses shown exclusively under the Hub Archived tab (with stage badges). */
 export const ARCHIVING_STATUSES = ['archive_draft', 'pending_archive_review', 'archive_reviewed', 'pending_archive_approval'];
 
 export const isArchivingStatus = (status?: string | null) =>
   ARCHIVING_STATUSES.includes(String(status || '').toLowerCase());
 
-/** Hub pill text: every archive-flow status reads "ARCHIVING", everything else is unchanged. */
-export const getHubStatusLabel = (status?: string | null) =>
-  isArchivingStatus(status) ? 'ARCHIVING' : String(status || '').toUpperCase().replace(/_/g, ' ');
+/** Hub status pill text: clear per-stage label for archive workflow items and all other statuses. */
+export const getHubStatusLabel = (status?: string | null) => {
+  const s = String(status || '').toLowerCase();
+  if (s === 'archive_draft') return 'ARCHIVE DRAFT';
+  if (s === 'pending_archive_review') return 'ARCHIVE REVIEW';
+  if (s === 'archive_reviewed') return 'ARCHIVE REVIEWED';
+  if (s === 'pending_archive_approval') return 'ARCHIVE APPROVAL';
+  return String(status || '').toUpperCase().replace(/_/g, ' ');
+};
 
 export const getStatusTagColor = (status?: string | null) => {
   const s = String(status || '').toLowerCase();
@@ -168,7 +174,7 @@ export const getStatusTagColor = (status?: string | null) => {
     return 'bg-amber-50 text-amber-700 border-amber-200';
   }
   if (s === 'archive_reviewed') {
-    return 'bg-amber-100 text-amber-800 border-amber-300 font-bold';
+    return 'bg-teal-50 text-teal-800 border-teal-300 font-bold';
   }
   if (s === 'pending' || s === 'pending_review') {
     return 'bg-orange-50 text-orange-700 border-orange-200';
@@ -301,9 +307,9 @@ export const computeItemDetailsAndFilter = (item: DashboardItem, type: 'template
   if (!ignoreTabStatus) {
     const s = (item.status || '').toLowerCase();
     if (activeTab === 'Draft' && s !== 'draft' && s !== 'archive_draft') return null;
-    if (activeTab === 'In Progress' && !['draft', 'archive_draft', 'pending', 'pending_review', 'reviewed', 'pending_approval', 'approved', 'rejected', 'pending_archive_review', 'archive_reviewed', 'pending_archive_approval'].includes(s)) return null;
+    if (activeTab === 'In Progress' && !['draft', 'pending', 'pending_review', 'reviewed', 'pending_approval', 'approved', 'rejected'].includes(s)) return null;
     if (activeTab === 'Published' && s !== 'published' && s !== 'active' && s !== 'pending_revision') return null;
-    if (activeTab === 'Archived' && s !== 'archived' && s !== 'old' && s !== 'pending_archive_approval' && s !== 'pending_archive_review' && s !== 'archive_reviewed') return null;
+    if (activeTab === 'Archived' && !['archived', 'old', 'archive_draft', 'pending_archive_review', 'archive_reviewed', 'pending_archive_approval'].includes(s)) return null;
   }
 
   if (appliedSearch && typeof appliedSearch === 'string') {
@@ -364,7 +370,7 @@ export const computeItemDetailsAndFilter = (item: DashboardItem, type: 'template
   }
   if (appliedOwner && (creatorName || item.created_by_name || 'Sarah Jenkins') !== appliedOwner) return null;
 
-  if (activeTab === 'In Progress' && appliedApproverGroup) {
+  if ((activeTab === 'In Progress' || activeTab === 'Archived') && appliedApproverGroup) {
     const grp = String(appliedApproverGroup).toLowerCase();
     const status = String(item.status || '').toLowerCase();
     if (grp === 'review') {
@@ -380,6 +386,7 @@ export const computeItemDetailsAndFilter = (item: DashboardItem, type: 'template
     const isAdmin = isAdminActor(currentUser) || getActiveRbacKey(currentUser) === 'project_manager';
     const isDraft = activeTab === 'Draft';
     const isInProgress = activeTab === 'In Progress';
+    const isArchivedTab = activeTab === 'Archived';
 
     // Client (video of 2026-11-18): a Viewer (Mo) must not see other people's drafts / items he is not part of either,
     // so viewers go through the same In Progress rules as everybody except admins.
@@ -387,35 +394,23 @@ export const computeItemDetailsAndFilter = (item: DashboardItem, type: 'template
       // The author is matched by id, or by email when the row only carries the author's email.
       const isItemAuthor = (currentUserId !== undefined && item.created_by !== undefined && String(item.created_by) === String(currentUserId)) ||
         Boolean(currentUserEmail && item.created_by_email && String(item.created_by_email).trim().toLowerCase() === currentUserEmail);
+      const isUserInWorkflow = isUserAssignedToItem(item, currentUser);
+      const itemStatus = (item.status || '').toLowerCase();
+
       if (isDraft) {
         if (!isItemAuthor) return null;
       } else if (isInProgress) {
-        const itemStatus = (item.status || '').toLowerCase();
         const isItemDraft = itemStatus === 'draft' || itemStatus === 'archive_draft';
-        const isAuthor = isItemAuthor;
-
         if (isItemDraft) {
-          if (!isAuthor) return null;
-        } else {
-          const raw = item.approvers || item.template_approvers;
-          let isUserInWorkflow = false;
-          if (raw) {
-            try {
-              const parsed = typeof raw === 'string' ? JSON.parse(raw) : raw;
-              const reviewers = Array.isArray(parsed.reviewers) ? parsed.reviewers : [];
-              const approvers = Array.isArray(parsed.approvers) ? parsed.approvers : [];
-              const people = [...reviewers, ...approvers];
-              const userEmail = currentUser.email ? String(currentUser.email).toLowerCase() : '';
-              isUserInWorkflow = people.some((p) => {
-                const byId = String(p.userId || p.id || '') === String(currentUser.id);
-                const byEmail = userEmail && String(p.email || '').toLowerCase() === userEmail;
-                return byId || byEmail;
-              });
-            } catch (e) {
-              isUserInWorkflow = false;
-            }
-          }
-          if (!isUserInWorkflow && !isAuthor) return null;
+          if (!isItemAuthor) return null;
+        } else if (!isUserInWorkflow && !isItemAuthor) {
+          return null;
+        }
+      } else if (isArchivedTab) {
+        if (itemStatus === 'archive_draft') {
+          if (!isItemAuthor) return null;
+        } else if (isArchivingStatus(itemStatus)) {
+          if (!isUserInWorkflow && !isItemAuthor) return null;
         }
       }
     }

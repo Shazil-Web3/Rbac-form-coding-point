@@ -185,9 +185,9 @@ export default function DashboardCardGrid({
               </div>
 
               <div className="space-y-3">
-                {activeTab === 'In Progress' && (
+                {(activeTab === 'In Progress' || activeTab === 'Archived') && (
                   <div className="flex items-center justify-between">
-                    {(item.status === 'draft' || item.status === 'archive_draft') ? (
+                    {(item.status === 'draft' || item.status === 'archive_draft' || !isArchiveFlow && activeTab === 'Archived') ? (
                       <span className="text-on-surface-variant/60 text-xs italic">—</span>
                     ) : (
                       getDueDateTag(isTemplate ? item.due_date : getMockedDueDate(item))
@@ -216,7 +216,7 @@ export default function DashboardCardGrid({
                     </div>
                   )}
 
-                  {activeTab === 'In Progress' && (
+                  {(activeTab === 'In Progress' || (activeTab === 'Archived' && isArchiveFlow && item.status !== 'archive_draft')) && (
                     <ApproverAvatars
                       approvers={isTemplate ? getApproversForTemplate(item) : getApproversForDoc(item)}
                       canReassign={(app) => canReassignWorkflowPerson(currentUser, item, app)}
@@ -362,7 +362,43 @@ export default function DashboardCardGrid({
                 )}
 
                 {activeTab === 'Archived' && (
-                  (item.status === 'pending_archive_approval' || item.status === 'pending_archive_review') ? (
+                  item.status === 'archive_draft' ? (
+                    canResume ? (
+                      <button
+                        onClick={() => onAction('archive_edit', item.id!, item.itemType)}
+                        className="p-1.5 bg-amber-600 hover:bg-amber-700 text-white rounded-lg flex items-center justify-center transition-colors shadow-sm"
+                        title="Edit Archive Draft"
+                      >
+                        <span className="material-symbols-outlined text-[16px]">inventory_2</span>
+                      </button>
+                    ) : canViewRow ? (
+                      <button
+                        onClick={() => onAction('preview', item.id!, item.itemType)}
+                        className="p-1 hover:bg-surface-container-high rounded text-on-surface-variant/40 transition-colors"
+                        title="View Draft"
+                      >
+                        <span className="material-symbols-outlined text-[16px]">visibility</span>
+                      </button>
+                    ) : null
+                  ) : item.status === 'archive_reviewed' ? (
+                    (!isAuditor && !isConsultant && !viewAllLocked && canObsoleteRow && (isOwner || isAdminRole || isInvolved)) ? (
+                      <button
+                        onClick={() => onAction('archive_edit', item.id!, item.itemType)}
+                        className="p-1.5 bg-amber-600 hover:bg-amber-700 text-white rounded-lg flex items-center justify-center transition-colors shadow-sm"
+                        title="Submit for Archive Approval"
+                      >
+                        <span className="material-symbols-outlined text-[16px]">inventory_2</span>
+                      </button>
+                    ) : canViewRow ? (
+                      <button
+                        onClick={() => onAction('preview', item.id!, item.itemType)}
+                        className="p-1 hover:bg-surface-container-high rounded text-on-surface-variant/40 transition-colors"
+                        title="View File"
+                      >
+                        <span className="material-symbols-outlined text-[16px]">visibility</span>
+                      </button>
+                    ) : null
+                  ) : (item.status === 'pending_archive_approval' || item.status === 'pending_archive_review') ? (
                     (() => {
                       const isReview = item.status === 'pending_archive_review';
                       const hasArchiveStagePerm = isReview ? canReviewRow : canApproveRow;

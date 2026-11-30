@@ -125,16 +125,26 @@ export default function ActionMenu({ item, activeTab, onAction, viewAllReadOnly 
     activeTab === 'Published' &&
     (showUseOnPublished || showReviseOnPublished || showViewOnPublished || showArchiveOnPublished);
 
+  const showArchiveEditDraft = activeTab === 'Archived' && statusLower === 'archive_draft' && canResume;
+  const showArchiveSubmitForApproval =
+    activeTab === 'Archived' &&
+    statusLower === 'archive_reviewed' &&
+    canObsoleteRow &&
+    (isOwner || isAdminRole || isInvolved);
+  const showArchiveRevertToDraft =
+    activeTab === 'Archived' &&
+    statusLower === 'archive_reviewed' &&
+    canPullBack;
   const showArchiveReview = activeTab === 'Archived' && statusLower === 'pending_archive_review' && isAssignedReviewer && canReviewRow;
   const showArchiveApprove = activeTab === 'Archived' && statusLower === 'pending_archive_approval' && isAssignedApprover && canApproveRow;
   const showCancelArchive =
     activeTab === 'Archived' &&
-    (statusLower === 'pending_archive_approval' || statusLower === 'pending_archive_review') &&
+    (statusLower === 'archive_draft' || statusLower === 'archive_reviewed' || statusLower === 'pending_archive_approval' || statusLower === 'pending_archive_review') &&
     isAuthor &&
     (canObsoleteRow || canDeleteRow);
   const hasArchivedActions =
     activeTab === 'Archived' &&
-    (showArchiveReview || showArchiveApprove || showCancelArchive || canViewRow);
+    (showArchiveEditDraft || showArchiveSubmitForApproval || showArchiveRevertToDraft || showArchiveReview || showArchiveApprove || showCancelArchive || canViewRow);
 
   if (!hasDraftActions && !hasInProgressActions && !hasAssignedActions && !hasPublishedActions && !hasArchivedActions) {
     return null; // Don't render dropdown trigger if no options exist
@@ -314,6 +324,33 @@ export default function ActionMenu({ item, activeTab, onAction, viewAllReadOnly 
 
             {hasArchivedActions && (
               <>
+                {showArchiveEditDraft && (
+                  <button
+                    onClick={() => handleSelect('archive_edit')}
+                    className="w-full px-3 py-1.5 text-xs text-amber-800 hover:bg-amber-50 transition-colors flex items-center gap-2 border-b border-outline-variant/30 font-semibold"
+                  >
+                    <span className="material-symbols-outlined text-xs text-amber-700">inventory_2</span>
+                    Edit Archive Draft
+                  </button>
+                )}
+                {showArchiveSubmitForApproval && (
+                  <button
+                    onClick={() => handleSelect('archive_edit')}
+                    className="w-full px-3 py-1.5 text-xs text-amber-800 hover:bg-amber-50 transition-colors flex items-center gap-2 border-b border-outline-variant/30 font-semibold"
+                  >
+                    <span className="material-symbols-outlined text-xs text-amber-700">inventory_2</span>
+                    Submit for Archive Approval
+                  </button>
+                )}
+                {showArchiveRevertToDraft && (
+                  <button
+                    onClick={() => handleSelect('revert')}
+                    className="w-full px-3 py-1.5 text-xs text-on-surface hover:bg-blue-50 hover:text-blue-700 transition-colors flex items-center gap-2 border-b border-outline-variant/30 font-semibold"
+                  >
+                    <span className="material-symbols-outlined text-xs">undo</span>
+                    Revert to Archive Draft
+                  </button>
+                )}
                 {showArchiveReview && (
                   <>
                     <button

@@ -159,9 +159,9 @@ describe('ActionMenu Permissions', () => {
     expect(onAction).toHaveBeenCalledWith('unsubmit', 301, 'document');
   });
 
-  test('renders Revert to Archive Draft when item is archive_reviewed and triggers onAction with revert', () => {
+  test('renders Submit for Archive Approval and Revert to Archive Draft in Archived tab when item is archive_reviewed', () => {
     useAuth.mockReturnValue({
-      user: { id: 4, role: 'author', permissions: ['documents.create', 'documents.edit', 'templates.create', 'templates.edit', 'documents.delete', 'templates.delete_draft'] }
+      user: { id: 4, role: 'author', permissions: ['documents.create', 'documents.edit', 'templates.create', 'templates.edit', 'documents.delete', 'templates.delete_draft', 'templates.obsolete'] }
     });
 
     const item = {
@@ -171,16 +171,36 @@ describe('ActionMenu Permissions', () => {
       status: 'archive_reviewed'
     };
 
-    render(<ActionMenu item={item} activeTab="In Progress" onAction={onAction} />);
+    render(<ActionMenu item={item} activeTab="Archived" onAction={onAction} />);
 
     const menuButton = screen.getByTitle('More Actions');
     fireEvent.click(menuButton);
 
+    expect(screen.getByText('Submit for Archive Approval')).toBeInTheDocument();
     const revertBtn = screen.getByText('Revert to Archive Draft');
     expect(revertBtn).toBeInTheDocument();
 
     fireEvent.click(revertBtn);
     expect(onAction).toHaveBeenCalledWith('revert', 302, 'template');
+  });
+
+  test('renders Edit Archive Draft and Cancel Archive Request in Archived tab when item is archive_draft', () => {
+    useAuth.mockReturnValue({
+      user: { id: 4, role: 'author', permissions: ['templates.view', 'templates.obsolete'] }
+    });
+
+    const item = {
+      id: 303,
+      itemType: 'template',
+      created_by: 4,
+      status: 'archive_draft'
+    };
+
+    render(<ActionMenu item={item} activeTab="Archived" onAction={onAction} />);
+    fireEvent.click(screen.getByTitle('More Actions'));
+
+    expect(screen.getByText('Edit Archive Draft')).toBeInTheDocument();
+    expect(screen.getByText('Cancel Archive Request')).toBeInTheDocument();
   });
 
   test('reviewer non-author without document rows sees View eye only, NO Resume/Discard on draft', () => {
