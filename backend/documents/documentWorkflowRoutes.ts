@@ -5,7 +5,7 @@ import { refuseWhenArchived } from "../documents/contentLock";
 import type { NextFunction, Request, Response } from "express";
 import type { ServerDependencies } from "../types/serverDependencies";
 import { assertUserDocumentAccess } from "./resourceAccessChecks";
-import { resetWorkflowState, retireParentDocumentsToArchived } from "./workflowStatusHelpers";
+import { resetWorkflowState, retireParentDocumentsToArchived, hasOtherApproverBesidesAuthor } from "./workflowStatusHelpers";
 import { setDocumentWorkflowPermissionGranter } from "./documentApproverSync";
 import type { StoredWorkflow } from "../types/approvalWorkflow";
 import { cleanPublishedDocument } from "./publishedDocumentCleaner";
@@ -959,7 +959,7 @@ app.put('/api/document_approve/:documentId', authenticateToken, async (req: Requ
     }
 
     const [docResult] = await pool.execute(
-      'SELECT approvers, status, revision_parent_id, required_approvers FROM documents WHERE document_id = ?',
+      'SELECT approvers, status, revision_parent_id, required_approvers, created_by FROM documents WHERE document_id = ?',
       [documentId]
     );
     if (docResult.length === 0) {
@@ -978,6 +978,18 @@ app.put('/api/document_approve/:documentId', authenticateToken, async (req: Requ
     // Fetch user details for role verification
     const [userRows] = await pool.execute('SELECT id, role, template_approver, email, first_name, last_name, department FROM users WHERE id = ?', [userId]);
     const userObj = userRows[0] || {};
+
+    if (
+      docResult[0].created_by !== null &&
+      docResult[0].created_by !== undefined &&
+      String(docResult[0].created_by) === String(userId) &&
+      !hasOtherApproverBesidesAuthor(workflow, docResult[0].created_by, userEmail || userObj.email)
+    ) {
+      return res.status(403).json({
+        success: false,
+        error: 'Author cannot approve their own document alone. At least one other approver must be assigned.'
+      });
+    }
     // Old: const isAdmin = userObj.role === 'admin' || userObj.role === 'author' || userObj.role === '1';
     // Now RBAC decides who may act on any document without being listed as its reviewer / approver.
     // Consultants never use the global bypass: they may only act on their bound document when invited.

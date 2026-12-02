@@ -25,7 +25,19 @@ type DocumentAccessRow = Pick<DocumentRow, "document_id" | "created_by" | "organ
   permission_type: DocumentPermissionRow["permission_type"] | null;
   perm_status: DocumentPermissionRow["status"];
   status: DocumentRow["status"] | null;
+  department?: string | null;
 };
+
+/** Document edit by a non-admin, non-creator requires the user's department to match the document's department when set. */
+export function isSameDepartmentForDocumentEdit(
+  docDepartment: string | null | undefined,
+  userDepartment: string | null | undefined
+): boolean {
+  const docDept = String(docDepartment || "").trim().toLowerCase();
+  if (!docDept) return true;
+  const userDept = String(userDepartment || "").trim().toLowerCase();
+  return Boolean(userDept) && userDept === docDept;
+}
 
 /** Document statuses a Consultant may still see/work on: in-review only, never draft, approved, published or archived. */
 export const CONSULTANT_VISIBLE_DOC_STATUSES = [
@@ -62,13 +74,13 @@ export async function assertUserDocumentAccess(
   const db = dbPool || databasePool;
   const isPool = !dbPool || dbPool === databasePool;
 
-  const docSql = `SELECT d.document_id, d.created_by, d.organization_id, d.approvers, d.status,
+  const docSql = `SELECT d.document_id, d.created_by, d.organization_id, d.approvers, d.status, d.department,
             dp.permission_type, dp.status as perm_status
      FROM documents d
      LEFT JOIN documentpermissions dp ON d.document_id = dp.document_id AND dp.user_id = ? AND dp.status = 'active'
      WHERE d.document_id = ?`;
   const userSql = `SELECT id, role, email, organization_id, status, token_version, access_expires_at,
-            temp_view_document_id, temp_view_expires_at, consultant_document_id
+            temp_view_document_id, temp_view_expires_at, consultant_document_id, department
      FROM users WHERE id = ?`;
 
   type AccessUserRow = Pick<UserRow, "id" | "role" | "email" | "organization_id" | "status" | "token_version"> & {
@@ -76,6 +88,7 @@ export async function assertUserDocumentAccess(
     temp_view_document_id?: string | null;
     temp_view_expires_at?: Date | string | null;
     consultant_document_id?: string | null;
+    department?: string | null;
   };
 
   let docRows: DocumentAccessRow[];
@@ -177,6 +190,16 @@ export async function assertUserDocumentAccess(
     if (isCreator || userPerms.includes("author")) return true;
     if (activeRoleKeys.includes("org_admin") || activeRoleKeys.includes("super_admin")) return true;
     return false;
+  }
+
+  const isAdmin =
+    activeRoleKeys.includes("org_admin") ||
+    activeRoleKeys.includes("super_admin") ||
+    String(user.role || "").toLowerCase() === "admin";
+  if (requiredAction === "edit" && !isCreator && !isAdmin) {
+    if (!isSameDepartmentForDocumentEdit(docRows[0]?.department, user.department)) {
+      return false;
+    }
   }
 
   // A "viewer" grant only lets someone look: no editing, commenting, reviewing or any other action.

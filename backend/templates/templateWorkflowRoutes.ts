@@ -9,7 +9,7 @@ import { assertUserTemplateAccess } from "../documents/resourceAccessChecks";
 import { userHasPermission } from "../access/accessControl";
 import { checkStatusTransitionPermission, requiredResourceActionForTransition } from "../access/statusTransitionPermissions";
 import { cleanContentForAI } from "./aiContentCleaner";
-import { resetWorkflowState, retireParentTemplatesToArchived } from "../documents/workflowStatusHelpers";
+import { resetWorkflowState, retireParentTemplatesToArchived, hasOtherApproverBesidesAuthor } from "../documents/workflowStatusHelpers";
 import type { StoredWorkflow } from "../types/approvalWorkflow";
 import { stripReviewMarkup, stripReviewMarkupFromPages } from "../utils/reviewMarkupCleaner";
 
@@ -326,7 +326,7 @@ app.put('/api/template_approve/:templateId', authenticateToken, async (req: Requ
 
     // Get current template data
     const [templateResult] = await pool.execute(
-      'SELECT template_approvers, status, organization_id, name, version FROM templates WHERE id = ?',
+      'SELECT template_approvers, status, organization_id, name, version, created_by FROM templates WHERE id = ?',
       [templateId]
     );
 
@@ -355,6 +355,18 @@ app.put('/api/template_approve/:templateId', authenticateToken, async (req: Requ
     // Fetch user details for role verification
     const [userRows] = await pool.execute('SELECT id, role, template_approver, email, first_name, last_name FROM users WHERE id = ?', [userId]);
     const userObj = userRows[0] || {};
+
+    if (
+      currentTemplate.created_by !== null &&
+      currentTemplate.created_by !== undefined &&
+      String(currentTemplate.created_by) === String(userId) &&
+      !hasOtherApproverBesidesAuthor(templateApprovers, currentTemplate.created_by, userEmail || userObj.email)
+    ) {
+      return res.status(403).json({
+        success: false,
+        error: 'Author cannot approve their own template alone. At least one other approver must be assigned.'
+      });
+    }
     // Old: const isAdmin = userObj.role === 'admin' || userObj.role === 'author' || userObj.role === '1';
     // Now RBAC decides who may act on any template without being listed as its reviewer / approver.
     // Client: somebody who is not invited to a record may only look at it. Only an admin may act without being listed.

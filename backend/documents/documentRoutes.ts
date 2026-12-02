@@ -2337,7 +2337,7 @@ app.post('/api/documents/:id/notes', authenticateToken, async (req: Request, res
     }
 
     // Notes are open to everybody who may see the document and holds documents.comment permission.
-    const isAuthorized = await assertUserDocumentAccess(id, userId, pool, 'read');
+    const isAuthorized = await assertUserDocumentAccess(id, userId, pool, 'comment');
     if (!isAuthorized) {
       return res.status(403).json({ success: false, error: 'Access denied' });
     }

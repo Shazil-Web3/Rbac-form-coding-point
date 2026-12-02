@@ -193,3 +193,50 @@ export async function retireParentTemplatesToArchived(dbPool: DatabaseExecutor |
     console.error("Error auto-archiving parent template versions on publish:", retireErr);
   }
 }
+
+/**
+ * Returns true if the workflow has at least one distinct approver other than the creator.
+ * Used to enforce that an Author can never approve their own Template or Document alone.
+ */
+export function hasOtherApproverBesidesAuthor(
+  workflowData: string | ApprovalWorkflow | WorkflowPerson[] | null | undefined,
+  creatorId: number | string | null | undefined,
+  creatorEmail?: string | null
+): boolean {
+  if (!workflowData) return false;
+
+  let parsed: any = workflowData;
+  if (typeof workflowData === "string") {
+    try {
+      parsed = JSON.parse(workflowData);
+    } catch {
+      return false;
+    }
+  }
+
+  const approvers: any[] = Array.isArray(parsed)
+    ? parsed
+    : Array.isArray(parsed?.approvers)
+      ? parsed.approvers
+      : [];
+
+  const normalizedCreatorId = creatorId !== null && creatorId !== undefined ? String(creatorId).trim() : "";
+  const normalizedCreatorEmail = creatorEmail ? creatorEmail.trim().toLowerCase() : "";
+
+  return approvers.some((entry) => {
+    if (!entry || typeof entry !== "object") return false;
+    const entryId = entry.userId ?? entry.id;
+    const entryEmail = typeof entry.email === "string" ? entry.email.trim().toLowerCase() : "";
+
+    const matchesId =
+      normalizedCreatorId.length > 0 &&
+      entryId !== null &&
+      entryId !== undefined &&
+      String(entryId).trim() === normalizedCreatorId;
+    const matchesEmail = normalizedCreatorEmail.length > 0 && entryEmail === normalizedCreatorEmail;
+
+    const hasIdentity =
+      (entryId !== null && entryId !== undefined && String(entryId).trim() !== "") || entryEmail.length > 0;
+    return hasIdentity && !matchesId && !matchesEmail;
+  });
+}

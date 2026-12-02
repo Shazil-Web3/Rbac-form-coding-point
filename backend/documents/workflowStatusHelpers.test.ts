@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { resetWorkflowState } from "./workflowStatusHelpers";
+import { resetWorkflowState, hasOtherApproverBesidesAuthor } from "./workflowStatusHelpers";
+import { isSameDepartmentForDocumentEdit } from "./resourceAccessChecks";
 
 const workflow = {
   reviewers: [
@@ -23,4 +24,37 @@ test("sending for review starts a fresh cycle: reviewers and approvers are all p
   assert.ok(result.reviewers.every((person: { status: string }) => person.status === "pending"));
   assert.ok(result.approvers.every((person: { status: string }) => person.status === "pending"));
   assert.equal(result.reviewers[0].reviewedAt, undefined);
+});
+
+test("hasOtherApproverBesidesAuthor blocks author approving alone and allows with co-approver", () => {
+  assert.equal(hasOtherApproverBesidesAuthor({ reviewers: [], approvers: [] }, 1, "gabe@x.com"), false);
+  assert.equal(
+    hasOtherApproverBesidesAuthor(
+      { reviewers: [], approvers: [{ userId: 1, email: "gabe@x.com", status: "pending" }] },
+      1,
+      "gabe@x.com"
+    ),
+    false
+  );
+  assert.equal(
+    hasOtherApproverBesidesAuthor(
+      {
+        reviewers: [],
+        approvers: [
+          { userId: 1, email: "gabe@x.com", status: "pending" },
+          { userId: 2, email: "william@x.com", status: "pending" },
+        ],
+      },
+      1,
+      "gabe@x.com"
+    ),
+    true
+  );
+});
+
+test("isSameDepartmentForDocumentEdit enforces matching department when document specifies one", () => {
+  assert.equal(isSameDepartmentForDocumentEdit("QA", "Engineering"), false);
+  assert.equal(isSameDepartmentForDocumentEdit("QA", null), false);
+  assert.equal(isSameDepartmentForDocumentEdit("QA", " qa "), true);
+  assert.equal(isSameDepartmentForDocumentEdit(null, "Engineering"), true);
 });

@@ -1852,7 +1852,7 @@ app.post('/api/templates/:id/notes', authenticateToken, async (req: Request, res
       return res.status(403).json({ success: false, error: 'Forbidden: Missing templates.comment permission' });
     }
 
-    const isAuthorized = await assertUserTemplateAccess(id, userId, pool, 'read');
+    const isAuthorized = await assertUserTemplateAccess(id, userId, pool, 'comment');
     if (!isAuthorized) {
       return res.status(403).json({ success: false, error: 'Access denied' });
     }
