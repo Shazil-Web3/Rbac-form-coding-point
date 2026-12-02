@@ -4,7 +4,7 @@ const BUILTIN_ROLE_DEFS = [
   ['org_admin', 'Admin', 'Administrator permissions defined by the access matrix.'],
   ['training_admin', 'Training Admin', 'Manages curriculum and training only.'],
   ['author', 'Author', 'Author permissions defined by the access matrix.'],
-  ['review_approval', 'Approver/Reviewer', 'Review and approval permissions defined by the access matrix.'],
+  ['review_approval', 'Reviewer / Approver', 'Review and approval permissions defined by the access matrix.'],
   ['project_manager', 'Project Manager', 'Project manager permissions defined by the access matrix.'],
   ['people_manager', 'People Manager', 'People manager permissions defined by the access matrix.'],
   ['view_only', 'View', 'View permissions defined by the access matrix.'],

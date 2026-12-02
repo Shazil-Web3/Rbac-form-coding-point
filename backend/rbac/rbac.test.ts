@@ -50,15 +50,43 @@ test('approved spreadsheet matrix: capability rows and default grants', () => {
   for (const expected of [
     'Create Personal Account', 'Reset Password', 'Manage Site', 'Manage User', 'Manage Training',
     'Full / Partial Folder Access', 'Report Access', 'Data Import',
-    'View Template', 'Template Comment / Review / Approve', 'Template Create / Update', 'Template Edit', 'Template Delete / Pull Back',
-    'View Document', 'Document Comment / Review / Approve', 'Document Create', 'Document Delete / Pull Back',
+    'Create / Revise', 'Edit', 'Comment / Review / Approve', 'View', 'Delete / Withdraw', 'Obsoleting',
+    'View In Progress', 'View Published',
     'Content Catalog', 'Class Library', 'Assignments', 'Training Matrix', 'Reports', 'Records', 'Numbering Rule',
-    'Approve Account', 'View Personal Calendar', 'View Other Calendar', 'File (Document) Access', 'Audit Trail',
-    'Obsoleting Template', 'Obsoleting Document', 'Re-assign Own Tasks', 'Re-assign Tasks to Others',
+    'Approve Account', 'View Personal Calendar', 'View Other Calendar', 'Audit Trail',
+    'Re-assign Own Tasks', 'Re-assign Tasks to Others',
     'Account Management Tab Access', 'Training Admin Access', 'Classes'
   ]) {
     assert.ok(labels.includes(expected), `missing matrix row: ${expected}`);
   }
+  assert.ok(
+    FEATURE_GROUPS.every(g => g.category !== 'Content Operations' && !String(g.detail || '').includes('Content Operations')),
+    'Content Operations must be removed from all descriptions'
+  );
+  assert.deepEqual(
+    FEATURE_GROUPS.filter(g => g.group === 'TEMPLATE').map(g => [g.label, g.detail]),
+    [
+      ['Create / Revise', 'New Rev'],
+      ['Edit', 'by invitation'],
+      ['Comment / Review / Approve', 'by invitation'],
+      ['View', 'Read Only'],
+      ['Delete / Withdraw', 'non-published'],
+      ['Obsoleting', 'Archive'],
+    ]
+  );
+  assert.deepEqual(
+    FEATURE_GROUPS.filter(g => g.group === 'DOCUMENT').map(g => [g.label, g.detail]),
+    [
+      ['Create / Revise', 'New Rev'],
+      ['Edit', 'by invitation, Same Dept'],
+      ['Comment / Review / Approve', 'by invitation'],
+      ['View In Progress', 'per document, by invitation'],
+      ['View Published', 'per document, Content, Rev History, Reference, Approver — view by invitation'],
+      ['Full / Partial Folder Access', 'Restricted folders (Legal, HR)'],
+      ['Delete / Withdraw', 'non-published'],
+      ['Obsoleting', 'Archive'],
+    ]
+  );
   // Client change (2026-11-18 video): the "Auditor / Read-Only" row is removed from the matrix.
   assert.ok(!labels.includes('Auditor / Read-Only'), 'the Auditor / Read-Only row must stay removed');
   // The four groups of the client's matrix, and every row sits in one of them.

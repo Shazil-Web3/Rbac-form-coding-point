@@ -203,12 +203,12 @@ export default function HubPage({ initialType, initialActiveTab }: HubPageProps)
           showReadOnlyToggle={(state.activeTab === 'In Progress' || state.activeTab === 'Archived') && canUseViewAll}
         />
 
-        {!isScopedExternal && (hasPermission(user, 'documents.view') || (!isAuditor && hasPermission(user, 'templates.view'))) && (
+        {!isScopedExternal && (canViewHubDocuments(user) || (!isAuditor && hasPermission(user, 'templates.view'))) && (
         <div className={`grid grid-cols-1 gap-4 mb-6 ${(() => {
-          const cards = (hasPermission(user, 'documents.view') ? 1 : 0) + (!isAuditor && hasPermission(user, 'templates.view') ? 1 : 0) + (!isAuditor && roleKey !== 'view_only' ? 1 : 0);
+          const cards = (canViewHubDocuments(user) ? 1 : 0) + (!isAuditor && hasPermission(user, 'templates.view') ? 1 : 0) + (!isAuditor && roleKey !== 'view_only' ? 1 : 0);
           return cards <= 1 ? '' : cards === 2 ? 'md:grid-cols-2' : 'md:grid-cols-3';
         })()}`}>
-          {hasPermission(user, 'documents.view') && (
+          {canViewHubDocuments(user) && (
           <div className="rounded-3xl border border-outline-variant bg-surface-container-lowest p-5 shadow-sm">
             <div className="text-[11px] font-semibold uppercase tracking-[0.24em] text-on-surface-variant mb-3">Documents</div>
             <div className="text-4xl font-extrabold text-on-surface">{workspaceMetrics.documentsCount}</div>

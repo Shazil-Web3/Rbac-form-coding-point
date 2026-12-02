@@ -13,6 +13,7 @@ import { getStatusTagColor, canReassignWorkflowPerson, isItemCreator, isUserAssi
 import type { DashboardItem, DashboardListProps, HubOrgMember } from '../hubTypes';
 import {
   canViewEntity,
+  canAccessDocumentFiles,
   canCreateEntity,
   canEditEntity,
   canReviewEntity,
@@ -101,7 +102,9 @@ export default function DashboardCardGrid({
         const isInvolved = isOwner || isUserAssignedToItem(item, currentUser);
         const viewAllLocked = viewAllReadOnly && !isInvolved;
         const isAdminRole = isAdminActor(currentUser);
-        const canViewRow = canViewEntity(currentUser, isTemplate) || isAuditor;
+        const canViewRow = canViewEntity(currentUser, isTemplate)
+          || (!isTemplate && ['published', 'active'].includes(String(item.status || '').toLowerCase()) && canAccessDocumentFiles(currentUser))
+          || isAuditor;
         const canEditRow = canEditEntity(currentUser, isTemplate);
         const canReviewRow = canReviewEntity(currentUser, isTemplate);
         const canApproveRow = canApproveEntity(currentUser, isTemplate);

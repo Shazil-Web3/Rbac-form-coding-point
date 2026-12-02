@@ -39,15 +39,18 @@ export const evaluateDynamicRoutePermission = (
   activeRoleKeys?: string[]
 ): boolean | null => {
   const path = req.path;
-  if (req.method === "GET" && Array.isArray(activeRoleKeys) && SCOPED_DOC_READ_PATTERNS.some((p) => p.test(path))) {
-    const isAuditor = activeRoleKeys.includes("temporary_view");
-    const isConsultantReviewer =
-      activeRoleKeys.includes("consultant") &&
-      (hasMatrixOrDirectPerm(perms, "documents", "view") ||
-        hasMatrixOrDirectPerm(perms, "documents", "review") ||
-        hasMatrixOrDirectPerm(perms, "documents", "comment") ||
-        hasMatrixOrDirectPerm(perms, "documents", "approve"));
-    if (isAuditor || isConsultantReviewer) return true;
+  if (req.method === "GET" && SCOPED_DOC_READ_PATTERNS.some((p) => p.test(path))) {
+    if (hasMatrixOrDirectPerm(perms, "documents", "file_access")) return true;
+    if (Array.isArray(activeRoleKeys)) {
+      const isAuditor = activeRoleKeys.includes("temporary_view");
+      const isConsultantReviewer =
+        activeRoleKeys.includes("consultant") &&
+        (hasMatrixOrDirectPerm(perms, "documents", "view") ||
+          hasMatrixOrDirectPerm(perms, "documents", "review") ||
+          hasMatrixOrDirectPerm(perms, "documents", "comment") ||
+          hasMatrixOrDirectPerm(perms, "documents", "approve"));
+      if (isAuditor || isConsultantReviewer) return true;
+    }
   }
   if (req.method === "GET" && /^\/api\/reassign-candidates\/?$/.test(path)) {
     return (
@@ -56,7 +59,11 @@ export const evaluateDynamicRoutePermission = (
     );
   }
   if (req.method === "GET" && /^\/api\/(departments|sites)\/[^/]+\/?$/.test(path)) {
-    return hasMatrixOrDirectPerm(perms, "documents", "view") || hasMatrixOrDirectPerm(perms, "templates", "view");
+    return (
+      hasMatrixOrDirectPerm(perms, "documents", "view") ||
+      hasMatrixOrDirectPerm(perms, "documents", "file_access") ||
+      hasMatrixOrDirectPerm(perms, "templates", "view")
+    );
   }
   if (req.method === "PUT" && /^\/api\/update_document_content\/[^/]+\/?$/.test(path)) {
     return hasMatrixOrDirectPerm(perms, "documents", "edit") || hasMatrixOrDirectPerm(perms, "documents", "comment");

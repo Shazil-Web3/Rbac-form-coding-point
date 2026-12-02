@@ -10,6 +10,7 @@ import { useAuth } from '../../../../utils/authService';
 import type { DashboardItem, DashboardTab, HubOrgMember } from '../hubTypes';
 import {
   canViewEntity,
+  canAccessDocumentFiles,
   canCreateEntity,
   canEditEntity,
   canReviewEntity,
@@ -119,7 +120,7 @@ export default function ActionMenu({ item, activeTab, onAction, viewAllReadOnly 
 
   const showUseOnPublished = canCreateDocumentRow && !isAuditor && !isConsultant;
   const showReviseOnPublished = canCreateRow && !isAuditor && !isConsultant;
-  const showViewOnPublished = canViewRow || isAuditor;
+  const showViewOnPublished = canViewRow || (!isTemplate && canAccessDocumentFiles(user)) || isAuditor;
   const showArchiveOnPublished = canObsoleteRow && !isAuditor && !isConsultant;
   const hasPublishedActions =
     activeTab === 'Published' &&

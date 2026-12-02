@@ -300,7 +300,9 @@ test('default-matrix Auditor and Consultant roles can reach bound document read 
   assert.equal(evaluateDynamicRoutePermission({ method: 'GET', path: '/api/templates/1' } as any, auditorPerms, ['temporary_view']), null);
   assert.equal(evaluateDynamicRoutePermission({ method: 'GET', path: '/api/attachments/document/doc-1' } as any, consultantPerms, ['consultant']), null);
 
-  // Non-scoped roles without documents.view stay strict (null -> routePermissionTable requires documents.view).
+  // Non-scoped roles with View Published (documents.file_access) can read published docs; without either view grant stays strict.
+  assert.equal(evaluateDynamicRoutePermission({ method: 'GET', path: '/api/all-docs' } as any, ['documents.file_access'], ['people_manager']), true);
+  assert.equal(evaluateDynamicRoutePermission({ method: 'GET', path: '/api/get_document/doc-1' } as any, ['documents.file_access'], ['project_manager']), true);
   assert.equal(evaluateDynamicRoutePermission({ method: 'GET', path: '/api/all-docs' } as any, [], ['view_only']), null);
 
   // Reassign candidates accepts either reassign_own or reassign_others.

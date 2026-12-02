@@ -69,9 +69,9 @@ export const canObsoleteEntity = (user: AuthUser | null | undefined, entityType:
 export const canAccessDocumentFiles = (user: AuthUser | null | undefined): boolean =>
   hasPermission(user, "documents.file_access");
 
-/** Whether the user can load the Documents Hub and open `/document/:docId` (View Document or active Auditor/Consultant scope). */
+/** Whether the user can load the Documents Hub and open `/document/:docId` (View In Progress, View Published, or active Auditor/Consultant scope). */
 export const canViewHubDocuments = (user: AuthUser | null | undefined): boolean => {
-  if (canViewEntity(user, "document")) return true;
+  if (canViewEntity(user, "document") || canAccessDocumentFiles(user)) return true;
   const roleKey = getActiveRbacKey(user);
   if (roleKey === "temporary_view") return true;
   if (roleKey === "consultant") {

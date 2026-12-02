@@ -42,12 +42,12 @@ function samePermissions(a: any, b: any) {
 
 // Column order, short code and sub-text of the roles, as in the client's Rbac-Matrix-Temp-View design. Roles that are not
 // listed here (custom roles) come after these.
-const ROLE_DISPLAY: Record<string, { short: string; sub: string }> = {
+const ROLE_DISPLAY: Record<string, { label?: string; short: string; sub: string }> = {
   system: { short: 'SYS', sub: 'SaaS owner / licence giver' },
   super_admin: { short: 'SA', sub: 'Creates sites London/Paris, numbering' },
   org_admin: { short: 'ADM', sub: 'Daily activity helping users in templates' },
   training_admin: { short: 'T-ADM', sub: 'Manages curriculum & training only' },
-  review_approval: { short: 'APR', sub: 'Invited Only' },
+  review_approval: { label: 'Reviewer / Approver', short: 'APR', sub: 'Invited Only' },
   author: { short: 'AUTH', sub: '' },
   people_manager: { short: 'PEO', sub: '' },
   project_manager: { short: 'PM', sub: '' },
@@ -63,7 +63,7 @@ const ROLE_ORDER = Object.keys(ROLE_DISPLAY);
 // The four groups of the matrix and their colours.
 const GROUP_STYLE: Record<string, { label: string; icon: string; color: string; bg: string; border: string }> = {
   ACCESS: { label: 'GROUP 1 — ACCESS', icon: 'A', color: '#22c55e', bg: 'rgba(34,197,94,0.15)', border: 'rgba(34,197,94,0.3)' },
-  TEMPLATE: { label: 'GROUP 2 — TEMPLATE LIFECYCLE', icon: 'T', color: '#3b82f6', bg: 'rgba(59,130,246,0.15)', border: 'rgba(59,130,246,0.3)' },
+  TEMPLATE: { label: 'GROUP 2 — TEMPLATE', icon: 'T', color: '#3b82f6', bg: 'rgba(59,130,246,0.15)', border: 'rgba(59,130,246,0.3)' },
   DOCUMENT: { label: 'GROUP 3 — DOCUMENT', icon: 'D', color: '#a855f7', bg: 'rgba(168,85,247,0.15)', border: 'rgba(168,85,247,0.3)' },
   TRAINING: { label: 'GROUP 4 — TRAINING', icon: 'R', color: '#f97316', bg: 'rgba(249,115,22,0.15)', border: 'rgba(249,115,22,0.3)' }
 };
@@ -733,7 +733,7 @@ export function RbacDashboardContent() {
                       >
                         <div className="flex flex-col items-center gap-0.5">
                           <span className="whitespace-nowrap text-[11px] font-semibold leading-tight text-white">
-                            {role.name}
+                            {display?.label || role.name}
                             {dirtyRoleKeys.includes(role.role_key) && (
                               <span className="ml-1.5 inline-block h-2 w-2 rounded-full bg-amber-400 align-middle" />
                             )}
@@ -836,7 +836,9 @@ export function RbacDashboardContent() {
                                 <div className="flex flex-col gap-[2px]">
                                   <div className="flex flex-wrap items-baseline gap-1">
                                     <span className="text-[11px] font-semibold leading-tight text-white">{row.label}</span>
-                                    <span className="text-[10px] font-normal text-[#6b7280]">{row.category}</span>
+                                    {row.category ? (
+                                      <span className="text-[10px] font-normal text-[#6b7280]">{row.category}</span>
+                                    ) : null}
                                   </div>
                                   {row.detail ? (
                                     <span className="line-clamp-2 text-[10px] leading-[1.3] text-[#6b7280]">{row.detail}</span>
@@ -917,7 +919,7 @@ export function RbacDashboardContent() {
                   className="min-w-[190px]"
                   options={[
                     ...Object.entries(ROLE_FILTER_PRESETS).map(([value, preset]) => ({ value, label: preset.label })),
-                    ...orderedRoles.map((role: any) => ({ value: role.id, label: role.name }))
+                    ...orderedRoles.map((role: any) => ({ value: role.id, label: ROLE_DISPLAY[role.role_key]?.label || role.name }))
                   ]}
                 />
               </label>
