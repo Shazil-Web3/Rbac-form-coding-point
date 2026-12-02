@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Button, Checkbox, Form, Input, InputNumber, message, Select, Spin } from 'antd';
 import MainLayout from '../../../components/new/tailwind/MainLayout';
 import {
@@ -135,6 +135,19 @@ export function RbacDashboardContent() {
   // System roles (system + super admin) stay hidden behind this toggle.
   const [showSystemRoles, setShowSystemRoles] = useState(false);
   const [loading, setLoading] = useState(true);
+  const matrixCardRef = useRef<HTMLDivElement>(null);
+  const tableWrapperRef = useRef<HTMLDivElement>(null);
+  const tableRef = useRef<HTMLTableElement>(null);
+  const theadRef = useRef<HTMLTableSectionElement>(null);
+  const stickyOverlayRef = useRef<HTMLDivElement>(null);
+  const stickyInnerRef = useRef<HTMLDivElement>(null);
+  const [stickyHeader, setStickyHeader] = useState<{
+    visible: boolean;
+    top: number;
+    left: number;
+    width: number;
+    colWidths: number[];
+  }>({ visible: false, top: 0, left: 0, width: 0, colWidths: [] });
   // Why the page could not be loaded (for example 403: only a Super Admin may open it), shown instead of a spinner.
   const [loadError, setLoadError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
@@ -198,6 +211,109 @@ export function RbacDashboardContent() {
     if (preset) return withoutSystem.filter((role: any) => preset.roleKeys.includes(role.role_key));
     return withoutSystem.filter((role: any) => String(role.id) === String(roleFilter));
   }, [orderedRoles, roleFilter, showSystemRoles, myRbac]);
+
+  // Keep the Feature / Capabilities + Role columns bar pinned under the MainLayout header while scrolling the matrix.
+  // Updates position directly via rAF (no React re-render per scroll frame) and clamps smoothly at the bottom of the matrix.
+  useEffect(() => {
+    const cardEl = matrixCardRef.current;
+    const scrollEl = cardEl?.closest('main') as HTMLElement | null;
+    if (!cardEl || !scrollEl) return;
+
+    let rafId: number | null = null;
+    let lastVisible = false;
+    let cachedColWidths: number[] = [];
+    let cachedWidth = 0;
+
+    const measureColumns = () => {
+      const ths = theadRef.current?.querySelectorAll('tr > th');
+      cachedColWidths = ths ? Array.from(ths).map((th) => th.getBoundingClientRect().width) : [];
+      cachedWidth = cardEl.getBoundingClientRect().width;
+    };
+
+    const updateStickyPosition = (remeasure = false) => {
+      if (remeasure || cachedColWidths.length === 0) measureColumns();
+      const cardRect = cardEl.getBoundingClientRect();
+      const scrollRect = scrollEl.getBoundingClientRect();
+      const tableRect = tableRef.current?.getBoundingClientRect();
+      const stickyHeight = stickyOverlayRef.current?.getBoundingClientRect().height
+        || ((theadRef.current?.getBoundingClientRect().height || 0) + 38);
+      const nextVisible =
+        cardRect.top < scrollRect.top &&
+        Boolean(tableRect && tableRect.bottom > scrollRect.top + 8);
+      const clampedTop = tableRect
+        ? Math.min(scrollRect.top, tableRect.bottom - stickyHeight)
+        : scrollRect.top;
+
+      if (stickyOverlayRef.current) {
+        stickyOverlayRef.current.style.top = `${clampedTop}px`;
+        stickyOverlayRef.current.style.left = `${cardRect.left}px`;
+        stickyOverlayRef.current.style.width = `${cardRect.width}px`;
+      }
+      if (stickyInnerRef.current && tableWrapperRef.current) {
+        stickyInnerRef.current.scrollLeft = tableWrapperRef.current.scrollLeft;
+      }
+
+      if (nextVisible !== lastVisible || remeasure) {
+        lastVisible = nextVisible;
+        setStickyHeader((prev) => {
+          const sameCols =
+            prev.colWidths.length === cachedColWidths.length &&
+            prev.colWidths.every((w, i) => Math.abs(w - cachedColWidths[i]) < 0.5);
+          if (
+            prev.visible === nextVisible &&
+            Math.abs(prev.top - clampedTop) < 0.5 &&
+            Math.abs(prev.left - cardRect.left) < 0.5 &&
+            Math.abs(prev.width - cachedWidth) < 0.5 &&
+            sameCols
+          ) {
+            return prev;
+          }
+          return {
+            visible: nextVisible,
+            top: clampedTop,
+            left: cardRect.left,
+            width: cardRect.width,
+            colWidths: cachedColWidths,
+          };
+        });
+      }
+    };
+
+    const scheduleScrollUpdate = () => {
+      if (rafId !== null) return;
+      rafId = window.requestAnimationFrame(() => {
+        rafId = null;
+        updateStickyPosition(false);
+      });
+    };
+
+    const handleResize = () => updateStickyPosition(true);
+
+    const syncHorizontalScroll = () => {
+      if (stickyInnerRef.current && tableWrapperRef.current) {
+        stickyInnerRef.current.scrollLeft = tableWrapperRef.current.scrollLeft;
+      }
+    };
+
+    scrollEl.addEventListener('scroll', scheduleScrollUpdate, { passive: true });
+    tableWrapperRef.current?.addEventListener('scroll', syncHorizontalScroll, { passive: true });
+    window.addEventListener('resize', handleResize);
+    let ro: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== 'undefined') {
+      ro = new ResizeObserver(handleResize);
+      ro.observe(cardEl);
+      ro.observe(scrollEl);
+    }
+    updateStickyPosition(true);
+
+    return () => {
+      if (rafId !== null) window.cancelAnimationFrame(rafId);
+      scrollEl.removeEventListener('scroll', scheduleScrollUpdate);
+      tableWrapperRef.current?.removeEventListener('scroll', syncHorizontalScroll);
+      window.removeEventListener('resize', handleResize);
+      ro?.disconnect();
+    };
+  }, [matrix, visibleRoles.length, collapsedGroups, perspective, roleFilter, showSystemRoles]);
 
   // Rows of the matrix grouped as in the design (Access, Template, Document, Training). The "Training Focus" audit
   // perspective shows the Training group only.
@@ -597,44 +713,79 @@ export function RbacDashboardContent() {
               </span>
             </div>
 
-            <div className="mt-3 overflow-hidden rounded-[12px] border border-[#2a2a2a] bg-[#1e1e1e]">
-              <div className="border-b border-[#2a2a2a] bg-[#1e1e1e] px-4 py-2.5">
-                <span className="text-[11px] font-semibold uppercase tracking-[0.08em] text-[#6b7280]">
-                  Feature / Capabilities
-                </span>
-              </div>
-              <div className="overflow-x-auto overflow-y-hidden">
-                <table className="w-full min-w-[980px] border-collapse text-[11px]">
-                  <thead className="sticky top-0 z-20 bg-[#1e1e1e]">
-                    <tr className="border-b border-[#2a2a2a]">
-                      <th className="sticky left-0 z-30 w-[280px] bg-[#1e1e1e] px-4 py-3 text-left align-top text-[10px] font-semibold uppercase tracking-wide text-[#6b7280]">
-                        Capability
+            {(() => {
+              const renderMatrixHeaderRow = (colWidths?: number[], stickyFirstCol = false) => (
+                <tr className="border-b border-[#2a2a2a] bg-[#1e1e1e]">
+                  <th
+                    style={colWidths?.[0] ? { width: colWidths[0] } : undefined}
+                    className={`${stickyFirstCol ? 'sticky left-0 z-30 ' : ''}w-[280px] bg-[#1e1e1e] px-4 py-3 text-left align-top text-[10px] font-semibold uppercase tracking-wide text-[#6b7280]`}
+                  >
+                    Capability
+                  </th>
+                  {visibleRoles.map((role: any, idx: number) => {
+                    const display = ROLE_DISPLAY[role.role_key];
+                    const colWidth = colWidths?.[idx + 1];
+                    return (
+                      <th
+                        key={role.id}
+                        style={colWidth ? { width: colWidth } : undefined}
+                        className="border-l border-[#2a2a2a]/50 px-2 py-3 text-center align-top"
+                      >
+                        <div className="flex flex-col items-center gap-0.5">
+                          <span className="whitespace-nowrap text-[11px] font-semibold leading-tight text-white">
+                            {role.name}
+                            {dirtyRoleKeys.includes(role.role_key) && (
+                              <span className="ml-1.5 inline-block h-2 w-2 rounded-full bg-amber-400 align-middle" />
+                            )}
+                          </span>
+                          <span className="rounded bg-white/10 px-1.5 py-0.5 text-[9px] font-semibold tracking-wide text-zinc-300">
+                            {display?.short || role.role_key}
+                          </span>
+                          {display?.sub ? (
+                            <span className="max-w-[110px] text-[10px] font-normal leading-tight text-[#6b7280]">
+                              {display.sub}
+                            </span>
+                          ) : null}
+                        </div>
                       </th>
-                      {visibleRoles.map((role: any) => {
-                        const display = ROLE_DISPLAY[role.role_key];
-                        return (
-                          <th key={role.id} className="border-l border-[#2a2a2a]/50 px-2 py-3 text-center align-top">
-                            <div className="flex flex-col items-center gap-0.5">
-                              <span className="whitespace-nowrap text-[11px] font-semibold leading-tight text-white">
-                                {role.name}
-                                {dirtyRoleKeys.includes(role.role_key) && (
-                                  <span className="ml-1.5 inline-block h-2 w-2 rounded-full bg-amber-400 align-middle" />
-                                )}
-                              </span>
-                              <span className="rounded bg-white/10 px-1.5 py-0.5 text-[9px] font-semibold tracking-wide text-zinc-300">
-                                {display?.short || role.role_key}
-                              </span>
-                              {display?.sub ? (
-                                <span className="max-w-[110px] text-[10px] font-normal leading-tight text-[#6b7280]">
-                                  {display.sub}
-                                </span>
-                              ) : null}
-                            </div>
-                          </th>
-                        );
-                      })}
-                    </tr>
-                  </thead>
+                    );
+                  })}
+                </tr>
+              );
+
+              return (
+                <>
+                  {stickyHeader.visible && (
+                    <div
+                      ref={stickyOverlayRef}
+                      data-testid="rbac-sticky-header"
+                      style={{ top: stickyHeader.top, left: stickyHeader.left, width: stickyHeader.width }}
+                      className="fixed z-[750] overflow-hidden rounded-t-[12px] border border-[#2a2a2a] bg-[#1e1e1e] shadow-[0_8px_20px_-6px_rgba(0,0,0,0.65)] pointer-events-none will-change-[top,left]"
+                    >
+                      <div className="border-b border-[#2a2a2a] bg-[#1e1e1e] px-4 py-2.5">
+                        <span className="text-[11px] font-semibold uppercase tracking-[0.08em] text-[#6b7280]">
+                          Feature / Capabilities
+                        </span>
+                      </div>
+                      <div ref={stickyInnerRef} className="overflow-hidden">
+                        <table className="w-full min-w-[980px] border-collapse table-fixed text-[11px]">
+                          <thead>{renderMatrixHeaderRow(stickyHeader.colWidths)}</thead>
+                        </table>
+                      </div>
+                    </div>
+                  )}
+
+                  <div ref={matrixCardRef} className="mt-3 overflow-hidden rounded-[12px] border border-[#2a2a2a] bg-[#1e1e1e]">
+                    <div className="border-b border-[#2a2a2a] bg-[#1e1e1e] px-4 py-2.5">
+                      <span className="text-[11px] font-semibold uppercase tracking-[0.08em] text-[#6b7280]">
+                        Feature / Capabilities
+                      </span>
+                    </div>
+                    <div ref={tableWrapperRef} className="overflow-x-auto overflow-y-hidden">
+                      <table ref={tableRef} className="w-full min-w-[980px] border-collapse text-[11px]">
+                        <thead ref={theadRef} className="sticky top-0 z-20 bg-[#1e1e1e]">
+                          {renderMatrixHeaderRow(undefined, true)}
+                        </thead>
                   <tbody>
                     {rowGroups.map(({ groupKey, rows }) => {
                       const style = GROUP_STYLE[groupKey];
@@ -731,6 +882,9 @@ export function RbacDashboardContent() {
                 </table>
               </div>
             </div>
+                </>
+              );
+            })()}
 
             <div className="grid grid-cols-3 gap-3 border-b border-white/10 py-4 text-center">
               <div>

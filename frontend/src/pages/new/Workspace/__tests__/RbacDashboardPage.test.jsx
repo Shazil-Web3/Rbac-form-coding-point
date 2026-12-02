@@ -37,7 +37,7 @@ jest.mock('../../../../api/documents', () => ({
 
 jest.mock('../../../../components/new/tailwind/MainLayout', () => ({
   __esModule: true,
-  default: ({ children }) => <div>{children}</div>,
+  default: ({ children }) => <main>{children}</main>,
 }));
 
 describe('RbacDashboardContent matrix group expansion', () => {
@@ -101,5 +101,25 @@ describe('RbacDashboardContent matrix group expansion', () => {
     expect(tableWrapper).not.toBeNull();
     expect(tableWrapper).toHaveClass('overflow-x-auto', 'overflow-y-hidden');
     expect(tableWrapper).not.toHaveClass('max-h-[70vh]', 'overflow-auto');
+  });
+
+  it('pins the Feature / Capabilities and role header bar when scrolling down the matrix', async () => {
+    const { container } = render(<main><RbacDashboardContent /></main>);
+    await screen.findByText(/GROUP 1 — ACCESS/i);
+
+    const mainEl = container.querySelector('main');
+    const tableEl = container.querySelector('table');
+    const cardEl = tableEl.parentElement.parentElement;
+    mainEl.getBoundingClientRect = () => ({ top: 64, left: 70, width: 1200, bottom: 800, right: 1270, height: 736 });
+    cardEl.getBoundingClientRect = () => ({ top: 20, left: 100, width: 1100, bottom: 900, right: 1200, height: 880 });
+    tableEl.getBoundingClientRect = () => ({ top: 50, left: 100, width: 1100, bottom: 900, right: 1200, height: 850 });
+
+    fireEvent.scroll(mainEl);
+
+    const sticky = await screen.findByTestId('rbac-sticky-header');
+    expect(sticky).toHaveStyle({ top: '64px', left: '100px', width: '1100px' });
+    expect(sticky).toHaveTextContent('Feature / Capabilities');
+    expect(sticky).toHaveTextContent('Admin');
+    expect(sticky).toHaveTextContent('Author');
   });
 });
