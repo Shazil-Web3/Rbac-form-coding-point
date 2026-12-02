@@ -16,6 +16,72 @@ export const hasPermission = (user: AuthUser | null | undefined, permission: str
 
 export type LifecycleEntity = "template" | "document";
 
+export interface ItemAccessSubject {
+  created_by?: number | string | null;
+  department?: string | null;
+  template_approvers?: unknown;
+  approvers?: unknown;
+  permission_type?: string | null;
+}
+
+const isTemplateEntityType = (entityType: LifecycleEntity | boolean): boolean =>
+  entityType === true || entityType === "template";
+
+const extractWorkflowPeople = (raw: unknown): any[] => {
+  if (!raw) return [];
+  try {
+    const parsed = typeof raw === "string" ? JSON.parse(raw) : raw;
+    if (Array.isArray(parsed)) return parsed;
+    const reviewers = Array.isArray(parsed?.reviewers) ? parsed.reviewers : [];
+    const approvers = Array.isArray(parsed?.approvers) ? parsed.approvers : [];
+    return [...reviewers, ...approvers];
+  } catch {
+    return [];
+  }
+};
+
+/** Per-ID invitation check: admin, creator, active non-viewer grant, or listed in workflow reviewers/approvers. */
+export const isUserInvitedToItem = (
+  user: AuthUser | null | undefined,
+  item: ItemAccessSubject | null | undefined,
+  entityType: LifecycleEntity | boolean
+): boolean => {
+  if (!user || !item) return false;
+  if (isAdminActor(user)) return true;
+  if (item.created_by !== undefined && item.created_by !== null && String(item.created_by) === String(user.id)) {
+    return true;
+  }
+  if (item.permission_type && String(item.permission_type).toLowerCase() !== "viewer") {
+    return true;
+  }
+  const rawWorkflow = isTemplateEntityType(entityType) ? item.template_approvers : item.approvers;
+  const people = extractWorkflowPeople(rawWorkflow);
+  const userEmail = String(user.email || "").trim().toLowerCase();
+  return people.some((person) => {
+    if (!person || typeof person !== "object") return false;
+    const personId = person.userId ?? person.id;
+    const byId = personId !== undefined && personId !== null && String(personId) === String(user.id);
+    const byEmail = Boolean(userEmail) && String(person.email || "").trim().toLowerCase() === userEmail;
+    return byId || byEmail;
+  });
+};
+
+/** Non-admin, non-creator document edit requires matching department when the document specifies one. */
+export const hasSameDepartmentForDocumentEdit = (
+  user: AuthUser | null | undefined,
+  item: ItemAccessSubject | null | undefined
+): boolean => {
+  if (!user || !item) return false;
+  if (isAdminActor(user)) return true;
+  if (item.created_by !== undefined && item.created_by !== null && String(item.created_by) === String(user.id)) {
+    return true;
+  }
+  const docDept = String(item.department || "").trim().toLowerCase();
+  if (!docDept) return true;
+  const userDept = String((user as { department?: string | null }).department || "").trim().toLowerCase();
+  return Boolean(userDept) && userDept === docDept;
+};
+
 export const getEntityFeature = (entityType: LifecycleEntity | boolean): "templates" | "documents" =>
   entityType === true || entityType === "template" ? "templates" : "documents";
 
@@ -38,21 +104,47 @@ export const canViewEntity = (user: AuthUser | null | undefined, entityType: Lif
 export const canCreateEntity = (user: AuthUser | null | undefined, entityType: LifecycleEntity | boolean): boolean =>
   hasPermission(user, `${getEntityFeature(entityType)}.create`);
 
-export const canEditEntity = (user: AuthUser | null | undefined, entityType: LifecycleEntity | boolean): boolean =>
-  hasPermission(user, `${getEntityFeature(entityType)}.edit`);
+export const canEditEntity = (
+  user: AuthUser | null | undefined,
+  entityType: LifecycleEntity | boolean,
+  item?: ItemAccessSubject | null
+): boolean => {
+  if (!hasPermission(user, `${getEntityFeature(entityType)}.edit`)) return false;
+  if (!item) return true;
+  if (!isUserInvitedToItem(user, item, entityType)) return false;
+  if (!isTemplateEntityType(entityType) && !hasSameDepartmentForDocumentEdit(user, item)) return false;
+  return true;
+};
 
-export const canReviewEntity = (user: AuthUser | null | undefined, entityType: LifecycleEntity | boolean): boolean =>
-  hasPermission(user, `${getEntityFeature(entityType)}.review`);
+export const canReviewEntity = (
+  user: AuthUser | null | undefined,
+  entityType: LifecycleEntity | boolean,
+  item?: ItemAccessSubject | null
+): boolean => {
+  if (!hasPermission(user, `${getEntityFeature(entityType)}.review`)) return false;
+  return item ? isUserInvitedToItem(user, item, entityType) : true;
+};
 
-export const canApproveEntity = (user: AuthUser | null | undefined, entityType: LifecycleEntity | boolean): boolean =>
-  hasPermission(user, `${getEntityFeature(entityType)}.approve`);
+export const canApproveEntity = (
+  user: AuthUser | null | undefined,
+  entityType: LifecycleEntity | boolean,
+  item?: ItemAccessSubject | null
+): boolean => {
+  if (!hasPermission(user, `${getEntityFeature(entityType)}.approve`)) return false;
+  return item ? isUserInvitedToItem(user, item, entityType) : true;
+};
 
-export const canCommentEntity = (user: AuthUser | null | undefined, entityType: LifecycleEntity | boolean): boolean => {
+export const canCommentEntity = (
+  user: AuthUser | null | undefined,
+  entityType: LifecycleEntity | boolean,
+  item?: ItemAccessSubject | null
+): boolean => {
   const feature = getEntityFeature(entityType);
-  return (
+  const hasGlobal =
     hasPermission(user, `${feature}.comment`) ||
-    (feature === "templates" && hasPermission(user, "templates.review"))
-  );
+    (feature === "templates" && hasPermission(user, "templates.review"));
+  if (!hasGlobal) return false;
+  return item ? isUserInvitedToItem(user, item, entityType) : true;
 };
 
 export const canDeleteOrPullBackEntity = (

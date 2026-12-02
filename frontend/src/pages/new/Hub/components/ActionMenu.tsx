@@ -45,11 +45,11 @@ export default function ActionMenu({ item, activeTab, onAction, viewAllReadOnly 
   const isAuthor = user ? (isOwner || isAdminRole) : false;
 
   const canViewRow = canViewEntity(user, isTemplate);
-  const canEditRow = canEditEntity(user, isTemplate);
+  const canEditRow = canEditEntity(user, isTemplate, item);
   const canCreateRow = canCreateEntity(user, isTemplate);
   const canCreateDocumentRow = canCreateEntity(user, 'document');
-  const canReviewRow = canReviewEntity(user, isTemplate);
-  const canApproveRow = canApproveEntity(user, isTemplate);
+  const canReviewRow = canReviewEntity(user, isTemplate, item);
+  const canApproveRow = canApproveEntity(user, isTemplate, item);
   const canDeleteRow = canDeleteOrPullBackEntity(user, isTemplate);
   const canObsoleteRow = canObsoleteEntity(user, isTemplate);
   const statusLower = String(item.status || '').toLowerCase();

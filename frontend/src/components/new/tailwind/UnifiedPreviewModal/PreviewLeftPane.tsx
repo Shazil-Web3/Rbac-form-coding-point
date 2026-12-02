@@ -87,8 +87,8 @@ function ActionButton({ stage, item, isDocument, onEdit, onAction, isAuthor, isR
   const canView = canViewEntity(currentUser, isTemplate);
   const canCreateDoc = canCreateEntity(currentUser, 'document');
   const canCreateDocOrItem = canCreateEntity(currentUser, isTemplate);
-  const canEdit = canEditEntity(currentUser, isTemplate);
-  const canApprove = canApproveEntity(currentUser, isTemplate);
+  const canEdit = canEditEntity(currentUser, isTemplate, item);
+  const canApprove = canApproveEntity(currentUser, isTemplate, item);
   const canDeleteOrPullBack = canDeleteOrPullBackEntity(currentUser, isTemplate);
   const canObsolete = canObsoleteEntity(currentUser, isTemplate);
 
@@ -397,7 +397,7 @@ export default function PreviewLeftPane({ item, stage, onEdit, onAction, onProgr
               value={progress}
               onChange={(newVal) => onProgressChange && onProgressChange(item.id, newVal)}
               canEdit={
-                canEditEntity(user, !isDocument) &&
+                canEditEntity(user, !isDocument, item) &&
                 (isAdminActor(user) || Number(user?.id) === Number(item.created_by))
               }
             />

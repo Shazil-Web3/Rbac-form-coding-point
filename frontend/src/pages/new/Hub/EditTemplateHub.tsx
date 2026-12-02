@@ -110,7 +110,7 @@ export default function EditTemplateHub() {
   };
 
   const obsoleteDocIds = obsoleteDocs.map((d) => d.id);
-  const canEditTemplate = canEditEntity(user, 'template');
+  const canEditTemplate = canEditEntity(user, 'template', template);
   const canCreateTemplate = canCreateEntity(user, 'template');
   const canObsoleteTemplate = canObsoleteEntity(user, 'template');
 

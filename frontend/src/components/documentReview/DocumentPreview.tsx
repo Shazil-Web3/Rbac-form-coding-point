@@ -112,8 +112,8 @@ const DocumentPreview = ({
 
   // Review stage: the page is open, but only an assigned reviewer may type (see utils/reviewerEditAccess.ts).
   // The content (editor and its autosave) uses this; the header buttons keep using `readOnly`.
-  const canEditDoc = canEditEntity(currentUser, 'document');
-  const canCommentDoc = canCommentEntity(currentUser, 'document');
+  const canEditDoc = canEditEntity(currentUser, 'document', parsedTemplate);
+  const canCommentDoc = canCommentEntity(currentUser, 'document', parsedTemplate);
   const contentLocked = readOnly || isLockedByReviewStage(parsedTemplate, currentUser, isReferenceView) || !canEditDoc;
 
   const {

@@ -44,7 +44,7 @@ export default function DashboardTable({
   const isConsultant = getActiveRbacKey(currentUser) === 'consultant';
   const canEditItem = (item: DashboardItem) => {
     if (!currentUser) return false;
-    if (!canEditEntity(currentUser, item.itemType === 'template')) return false;
+    if (!canEditEntity(currentUser, item.itemType === 'template', item)) return false;
     return isAdminActor(currentUser) || (Number(currentUser.id) === Number(item.created_by) && item.status === 'draft');
   };
 
@@ -106,9 +106,9 @@ export default function DashboardTable({
         const canViewRow = canViewEntity(currentUser, isTemplate)
           || (!isTemplate && ['published', 'active'].includes(String(item.status || '').toLowerCase()) && canAccessDocumentFiles(currentUser))
           || isAuditor;
-        const canEditRow = canEditEntity(currentUser, isTemplate);
-        const canReviewRow = canReviewEntity(currentUser, isTemplate);
-        const canApproveRow = canApproveEntity(currentUser, isTemplate);
+        const canEditRow = canEditEntity(currentUser, isTemplate, item);
+        const canReviewRow = canReviewEntity(currentUser, isTemplate, item);
+        const canApproveRow = canApproveEntity(currentUser, isTemplate, item);
         const canCreateDocRow = canCreateEntity(currentUser, 'document');
         const canObsoleteRow = canObsoleteEntity(currentUser, isTemplate);
         const canDeleteRow = canDeleteOrPullBackEntity(currentUser, isTemplate);

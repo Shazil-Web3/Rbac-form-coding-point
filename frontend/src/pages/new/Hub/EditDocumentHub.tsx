@@ -242,7 +242,7 @@ export default function EditDocumentHub() {
   const isLockedWorkflowStatus = LOCKED_WORKFLOW_STATUSES.includes(docStatus) && !hasUnresolvedRejection;
   // Task 3: a user who is not the owner / an admin / assigned to this document opens it view-only (even with the edit permission).
   const viewOnlyForUser = !!document && !isInvolvedInHubItem(document as DashboardItem, user);
-  const canEditDoc = canEditEntity(user, 'document');
+  const canEditDoc = canEditEntity(user, 'document', document);
   const canCreateDoc = canCreateEntity(user, 'document');
   const canObsoleteDoc = canObsoleteEntity(user, 'document');
   const isReadOnly = isReferenceView || isLockedWorkflowStatus || viewOnlyForUser || !canEditDoc || searchParams.get('readonly') === 'true';

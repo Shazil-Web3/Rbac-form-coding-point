@@ -1406,7 +1406,7 @@ app.put('/api/update_document/:documentId', authenticateToken, async (req: Reque
     const existingDoc = existingDocRows?.[0] || null;
     const requestedStatus = req.body?.status;
     const requiredAccess = notesOnly
-      ? 'read'
+      ? 'comment'
       : requestedStatus !== undefined
         ? requiredResourceActionForTransition(existingDoc?.status, requestedStatus, 'edit')
         : 'edit';

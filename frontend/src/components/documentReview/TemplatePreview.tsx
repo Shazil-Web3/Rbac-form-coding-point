@@ -116,8 +116,8 @@ const TemplatePreview = ({
     (participant) => String(participant?.status || '').toLowerCase() === 'rejected'
   );
   const isLockedWorkflowStatus = LOCKED_TEMPLATE_STATUSES.includes(templateStatus) && !hasUnresolvedRejection;
-  const canEditTpl = canEditEntity(currentUser, 'template');
-  const canCommentTpl = canCommentEntity(currentUser, 'template');
+  const canEditTpl = canEditEntity(currentUser, 'template', parsedTemplate);
+  const canCommentTpl = canCommentEntity(currentUser, 'template', parsedTemplate);
   const isReadOnly = readOnly || isLockedWorkflowStatus || !canEditTpl;
   // Review stage: open, but only an assigned reviewer may type (see utils/reviewerEditAccess.ts). Only the editor uses this.
   const contentLocked = isReadOnly || isLockedByReviewStage(parsedTemplate, currentUser);
