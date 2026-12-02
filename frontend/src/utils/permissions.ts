@@ -1,6 +1,7 @@
 // Frontend permission check. `user.permissions` holds keys like "documents.view" (sent by login and /api/users/me from
 // the RBAC tables). Super admins hold everything, and "<feature>.manage" grants every action of that feature.
 import type { AuthUser } from "../types";
+import { getActiveRbacKey } from "../components/shared/scopedRoles";
 
 export const hasPermission = (user: AuthUser | null | undefined, permission: string): boolean => {
   if (user?.isSuperAdmin) return true;
@@ -67,3 +68,18 @@ export const canObsoleteEntity = (user: AuthUser | null | undefined, entityType:
 
 export const canAccessDocumentFiles = (user: AuthUser | null | undefined): boolean =>
   hasPermission(user, "documents.file_access");
+
+/** Whether the user can load the Documents Hub and open `/document/:docId` (View Document or active Auditor/Consultant scope). */
+export const canViewHubDocuments = (user: AuthUser | null | undefined): boolean => {
+  if (canViewEntity(user, "document")) return true;
+  const roleKey = getActiveRbacKey(user);
+  if (roleKey === "temporary_view") return true;
+  if (roleKey === "consultant") {
+    return (
+      canReviewEntity(user, "document") ||
+      canCommentEntity(user, "document") ||
+      canApproveEntity(user, "document")
+    );
+  }
+  return false;
+};

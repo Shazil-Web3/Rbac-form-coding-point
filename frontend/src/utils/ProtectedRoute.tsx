@@ -11,6 +11,8 @@ interface ProtectedRouteProps {
   allowedRoles?: string[];
   /** Optional RBAC permission key such as "access_levels.manage"; the user must hold it (or <feature>.manage). */
   requiredPermission?: string;
+  /** Optional custom predicate for scoped route checks (e.g. Auditor / Consultant bound document routes). */
+  allowCheck?: (user: ReturnType<typeof useAuth>["user"]) => boolean;
 }
 
 /**
@@ -19,7 +21,7 @@ interface ProtectedRouteProps {
  * @param {React.ReactNode} children - Component to render if authorized
  * @param {string[]} [allowedRoles] - Optional array of authorized roles
  */
-const ProtectedRoute = ({ children, allowedRoles, requiredPermission }: ProtectedRouteProps) => {
+const ProtectedRoute = ({ children, allowedRoles, requiredPermission, allowCheck }: ProtectedRouteProps) => {
   const { user, isAuthenticated, loading } = useAuth();
   const location = useLocation();
   const navigate = useNavigate();
@@ -38,13 +40,14 @@ const ProtectedRoute = ({ children, allowedRoles, requiredPermission }: Protecte
   }
 
   // 2. Role-Based Authorization check
-  if ((allowedRoles && allowedRoles.length > 0) || requiredPermission) {
+  if ((allowedRoles && allowedRoles.length > 0) || requiredPermission || allowCheck) {
     const userRole = (user?.role || 'viewer').toLowerCase();
     const hasAllowedRole = !allowedRoles || allowedRoles.length === 0 || user?.isSuperAdmin ||
       allowedRoles.some((r) => r.toLowerCase() === userRole);
     const hasRequiredPermission = !requiredPermission || hasPermission(user, requiredPermission);
+    const hasCustomAccess = !allowCheck || allowCheck(user);
 
-    if (!hasAllowedRole || !hasRequiredPermission) {
+    if (!hasAllowedRole || !hasRequiredPermission || !hasCustomAccess) {
       return (
         <div className="min-h-screen bg-surface flex items-center justify-center p-6 select-none">
           <div className="max-w-md w-full bg-surface-container-lowest border border-outline-variant rounded-3xl p-8 shadow-sm text-center">

@@ -23,7 +23,7 @@ import { computeItemDetailsAndFilter } from '../../pages/new/Hub/utils/dashboard
 import type { DashboardViewMode } from '../../components/new/tailwind/ViewToggle';
 import { asApiError } from '../../utils/apiError';
 import { getActiveRbacKey } from '../../components/shared/scopedRoles';
-import { canViewEntity, isAdminActor } from '../../utils/permissions';
+import { canViewEntity, canViewHubDocuments, isAdminActor } from '../../utils/permissions';
 
 export type { DashboardItem, DashboardTab, DashboardType };
 
@@ -240,7 +240,7 @@ export default function useDashboardState(
 
       // Parallelize all requests using Promise.allSettled for maximum speed
       const allowTemplatesView = canViewEntity(user, 'template');
-      const allowDocumentsView = canViewEntity(user, 'document');
+      const allowDocumentsView = canViewHubDocuments(user);
       const [tRes, cRes, dRes, deptsRes, usersRes] = await Promise.allSettled([
         allowTemplatesView ? listTemplates(userId) : Promise.resolve([]),
         listCategories(orgId),

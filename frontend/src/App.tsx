@@ -4,6 +4,7 @@ import AuthCard from "./components/AuthCard";
 import InvitedUserRegistration from "./components/InvitedUserRegistration";
 import { AuthProvider } from "./utils/authService";
 import ProtectedRoute from "./utils/ProtectedRoute";
+import { canViewHubDocuments } from "./utils/permissions";
 import RbacDashboardPage from "./pages/new/Workspace/RbacDashboardPage";
 import Home from "./components/Home/Home";
 // Global styles the old editor's entry file used to load for the whole app, and the pages and the TipTap editor still rely
@@ -62,7 +63,7 @@ function App() {
           
           {/* PROTECTED UNIFIED DOCUMENT EDITOR ROUTE */}
           <Route path="/document/:docId" element={
-            <ProtectedRoute requiredPermission="documents.view">
+            <ProtectedRoute allowCheck={canViewHubDocuments}>
               <EditDocumentHub />
             </ProtectedRoute>
           } />

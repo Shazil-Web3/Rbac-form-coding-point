@@ -24,6 +24,8 @@ interface AttachmentsTabProps {
   onAttachmentsChange?: (attachments: AttachmentRecord[]) => void;
   /** Used for the conditional delete based on status. */
   status?: string;
+  /** Whether the user holds documents.file_access (defaults true for standalone/test callers). */
+  canAccessFiles?: boolean;
 }
 
 const AttachmentsTab = ({ 
@@ -33,10 +35,12 @@ const AttachmentsTab = ({
   canEdit = false,
   initialAttachments = [],
   onAttachmentsChange,
-  status = 'draft'
+  status = 'draft',
+  canAccessFiles = true
 }: AttachmentsTabProps) => {
   const [attachments, setAttachments] = useState<AttachmentRecord[]>((initialAttachments || []) as AttachmentRecord[]);
   const [loading, setLoading] = useState(false);
+  const [fileAccessDenied, setFileAccessDenied] = useState(false);
   const [isUploading, setIsUploading] = useState(false);
   const [uploadProgress, setUploadProgress] = useState(0);
 
@@ -87,6 +91,13 @@ const AttachmentsTab = ({
       return;
     }
 
+    if (canAccessFiles === false) {
+      setFileAccessDenied(true);
+      setAttachments([]);
+      return;
+    }
+
+    setFileAccessDenied(false);
     setLoading(true);
     try {
       let docAttachments = [];
@@ -115,12 +126,17 @@ const AttachmentsTab = ({
         onAttachmentsChange(docAttachments);
       }
     } catch (error) {
+      if (asApiError(error).response?.status === 403) {
+        setFileAccessDenied(true);
+        setAttachments([]);
+        return;
+      }
       console.error('Error fetching attachments:', error);
       message.error('Failed to load attachments');
     } finally {
       setLoading(false);
     }
-  }, [associationType, associationId, templateId, onAttachmentsChange]);
+  }, [associationType, associationId, templateId, onAttachmentsChange, canAccessFiles]);
 
   useEffect(() => {
     fetchAttachments();
@@ -578,7 +594,7 @@ const AttachmentsTab = ({
             dataSource={filteredAttachments} 
             rowKey="id"
             loading={loading}
-            locale={{ emptyText: 'No attachments found' }}
+            locale={{ emptyText: fileAccessDenied ? 'File (Document) Access permission is required to view attachments.' : 'No attachments found' }}
             pagination={attachments.length > 5 ? { pageSize: 6 } : false}
             className="attachments-table"
           />

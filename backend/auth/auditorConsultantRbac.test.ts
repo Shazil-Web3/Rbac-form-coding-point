@@ -130,18 +130,18 @@ test('consultant binding requires an in-review document of the same organization
   );
 });
 
-test('consultant catalog role: view/comment/review/approve, never edit or templates', () => {
+test('consultant catalog role: comment/review/approve only, never view/file_access/edit or templates', () => {
   assert.ok(BUILTIN_ROLE_DEFS.some(([key]) => key === 'consultant'), 'consultant role is registered');
   const granted = new Set(
     (BUILTIN_PERMISSIONS as Record<string, string[][]>).consultant.map(([f, a]) => `${f}.${a}`)
   );
   for (const permission of [
-    'documents.view', 'documents.file_access', 'documents.comment',
-    'documents.review', 'documents.approve',
+    'documents.comment', 'documents.review', 'documents.approve',
   ]) {
     assert.equal(granted.has(permission), true, `consultant holds ${permission}`);
   }
   for (const permission of [
+    'documents.view', 'documents.file_access',
     'documents.edit', 'documents.create', 'documents.delete', 'documents.obsolete',
     'documents.manage', 'templates.view', 'templates.comment', 'templates.review',
     'templates.approve', 'templates.edit', 'templates.create',

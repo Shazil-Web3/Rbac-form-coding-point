@@ -21,11 +21,40 @@ const hasMatrixOrDirectPerm = (
   return canAccess(perms, mapped.feature, mapped.action);
 };
 
+const SCOPED_DOC_READ_PATTERNS = [
+  /^\/api\/all-docs\/?$/,
+  /^\/api\/my-docs\/[^/]+\/?$/,
+  /^\/api\/documents\/approved\/?$/,
+  /^\/api\/published-documents\/?$/,
+  /^\/api\/published-docs\/?$/,
+  /^\/api\/documents\/[^/]+\/?$/,
+  /^\/api\/get_document\/[^/]+\/?$/,
+  /^\/api\/documents\/[^/]+\/(notes|impact-comments|related)\/?$/,
+  /^\/api\/document-update-notice\/[^/]+\/?$/,
+];
+
 export const evaluateDynamicRoutePermission = (
   req: Request,
-  perms: AuthenticatedUser["permissions"]
+  perms: AuthenticatedUser["permissions"],
+  activeRoleKeys?: string[]
 ): boolean | null => {
   const path = req.path;
+  if (req.method === "GET" && Array.isArray(activeRoleKeys) && SCOPED_DOC_READ_PATTERNS.some((p) => p.test(path))) {
+    const isAuditor = activeRoleKeys.includes("temporary_view");
+    const isConsultantReviewer =
+      activeRoleKeys.includes("consultant") &&
+      (hasMatrixOrDirectPerm(perms, "documents", "view") ||
+        hasMatrixOrDirectPerm(perms, "documents", "review") ||
+        hasMatrixOrDirectPerm(perms, "documents", "comment") ||
+        hasMatrixOrDirectPerm(perms, "documents", "approve"));
+    if (isAuditor || isConsultantReviewer) return true;
+  }
+  if (req.method === "GET" && /^\/api\/reassign-candidates\/?$/.test(path)) {
+    return (
+      hasMatrixOrDirectPerm(perms, "tasks", "reassign_own") ||
+      hasMatrixOrDirectPerm(perms, "tasks", "reassign_others")
+    );
+  }
   if (req.method === "GET" && /^\/api\/(departments|sites)\/[^/]+\/?$/.test(path)) {
     return hasMatrixOrDirectPerm(perms, "documents", "view") || hasMatrixOrDirectPerm(perms, "templates", "view");
   }
@@ -216,7 +245,7 @@ export const authenticateToken = async (req: Request, res: Response, next: NextF
     const isRbacSelfRead = req.method === "GET" && (req.path === "/api/rbac/me" || req.path === "/api/rbac/check");
     // Mapped to a permission that the RBAC dashboard matrix can actually switch on / off (see toMatrixPermission).
     const requiredPermission = toMatrixPermission(classifyRequest(req, { id: authenticatedUser.id, email: authenticatedUser.email }));
-    const dynamicDecision = evaluateDynamicRoutePermission(req, authenticatedUser.permissions);
+    const dynamicDecision = evaluateDynamicRoutePermission(req, authenticatedUser.permissions, authenticatedUser.activeRoleKeys);
     const hasRoutePermission =
       dynamicDecision !== null
         ? dynamicDecision

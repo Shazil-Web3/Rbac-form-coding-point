@@ -12,7 +12,7 @@ import FilterBar from '../../../components/new/tailwind/FilterBar';
 import EmptyState from '../../../components/new/tailwind/EmptyState';
 import Pagination from '../../../components/new/tailwind/Pagination';
 import { useAuth } from '../../../utils/authService';
-import { hasPermission } from '../../../utils/permissions';
+import { hasPermission, canViewHubDocuments } from '../../../utils/permissions';
 import { getActiveRbacKey, isScopedExternalUser, isStudentUser, isTrainerUser } from '../../../components/shared/scopedRoles';
 
 // Subcomponents & Custom hooks / utilities
@@ -80,8 +80,8 @@ export default function HubPage({ initialType, initialActiveTab }: HubPageProps)
   const canUseViewAll = !isAuditor && !isConsultant;
 
   const handlePreviewItem = (item: DashboardItem) => {
-    const perm = item?.itemType === 'template' ? 'templates.view' : 'documents.view';
-    if (!hasPermission(user, perm)) return;
+    const canOpen = item?.itemType === 'template' ? hasPermission(user, 'templates.view') : canViewHubDocuments(user);
+    if (!canOpen) return;
     setSelectedPreviewItem(item);
     setPreviewModalVisible(true);
   };
@@ -126,7 +126,7 @@ export default function HubPage({ initialType, initialActiveTab }: HubPageProps)
               // Client notes (2026-11-18): Templates are shown by the templates.view permission, not by the role key.
               // Auditors / Consultants / Students / Trainers never see them.
               if (type === 'templates' && (isScopedExternal || isStudentUser(user) || isTrainerUser(user) || !hasPermission(user, 'templates.view'))) return false;
-              if (type === 'documents' && (isStudentUser(user) || !hasPermission(user, 'documents.view'))) return false;
+              if (type === 'documents' && (isStudentUser(user) || !canViewHubDocuments(user))) return false;
               return true;
             }).map(type => (
               <button

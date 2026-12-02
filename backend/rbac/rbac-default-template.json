@@ -1,5 +1,5 @@
 {
-  "version": 9,
+  "version": 10,
   "description": "Approved spreadsheet RBAC default matrix",
   "permissionsByRole": {
     "system": [],
@@ -13,6 +13,7 @@
       "documents.approve",
       "documents.comment",
       "documents.create",
+      "documents.delete",
       "documents.edit",
       "documents.file_access",
       "documents.obsolete",
@@ -53,7 +54,6 @@
     ],
     "author": [
       "calendar.view",
-      "calendar.view_personal",
       "documents.approve",
       "documents.comment",
       "documents.create",
@@ -70,33 +70,23 @@
       "templates.review",
       "templates.view",
       "training.classes",
-      "training.view",
-      "users.create_personal_account",
-      "users.reset_password"
+      "training.view"
     ],
     "review_approval": [
       "calendar.view",
-      "calendar.view_personal",
       "documents.approve",
       "documents.comment",
-      "documents.create",
-      "documents.delete",
       "documents.edit",
-      "documents.obsolete",
+      "documents.file_access",
       "documents.review",
       "documents.view",
-      "folders.access",
-      "reports.generate",
-      "tasks.reassign_own",
       "templates.approve",
       "templates.comment",
       "templates.edit",
       "templates.review",
       "templates.view",
       "training.classes",
-      "training.view",
-      "users.create_personal_account",
-      "users.reset_password"
+      "training.view"
     ],
     "project_manager": [
       "calendar.view",
@@ -112,9 +102,7 @@
       "training.classes",
       "training.training_records",
       "training.training_reports",
-      "training.view",
-      "users.create_personal_account",
-      "users.reset_password"
+      "training.view"
     ],
     "people_manager": [
       "calendar.view",
@@ -131,20 +119,15 @@
       "training.training_records",
       "training.training_reports",
       "training.view",
-      "users.create_personal_account",
-      "users.reset_password",
       "workspace.data_import"
     ],
     "view_only": [
-      "documents.file_access",
       "documents.view",
       "training.classes",
-      "training.view",
-      "users.create_personal_account",
-      "users.reset_password"
+      "training.view"
     ],
     "temporary_view": [
-      "documents.view"
+      "documents.file_access"
     ],
     "super_admin": [
       "access_levels.create",
@@ -256,16 +239,12 @@
       "training.training_matrix",
       "training.training_records",
       "training.training_reports",
-      "training.view",
-      "users.create_personal_account",
-      "users.reset_password"
+      "training.view"
     ],
     "consultant": [
       "documents.approve",
       "documents.comment",
-      "documents.file_access",
-      "documents.review",
-      "documents.view"
+      "documents.review"
     ],
     "trainer": [
       "calendar.view",
@@ -276,16 +255,12 @@
       "documents.review",
       "documents.view",
       "training.classes",
-      "training.view",
-      "users.create_personal_account",
-      "users.reset_password"
+      "training.view"
     ],
     "student": [
       "calendar.view",
       "training.classes",
-      "training.view",
-      "users.create_personal_account",
-      "users.reset_password"
+      "training.view"
     ],
     "tech_support": [
       "audit.view",

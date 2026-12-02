@@ -47,12 +47,13 @@ test('built-in profiles match the supplied access matrix', () => {
   const system = permissions('system');
 
   assert.equal(admin.has('users.manage'), true);
+  assert.equal(admin.has('documents.delete'), true);
   assert.equal(admin.has('calendar.view_personal'), true);
   assert.equal(admin.has('calendar.view_others'), true);
   assert.equal(peopleManager.has('users.approve'), false);
   assert.equal(peopleManager.has('tasks.reassign_others'), true);
-  assert.equal(temporaryView.has('documents.view'), true);
-  assert.equal(temporaryView.has('documents.file_access'), false); // client matrix 2026-11-20: Auditor has no File Access tick
+  assert.equal(temporaryView.has('documents.view'), false);
+  assert.equal(temporaryView.has('documents.file_access'), true);
   assert.equal(temporaryView.has('users.reset_password'), false);
   assert.deepEqual(Array.from(system), []);
 });
@@ -283,4 +284,27 @@ test('archive workflow updates via update_template and update_document pass with
   assert.equal(checkStatusTransitionPermission(reviewerWithoutEdit, 'template', 'published', 'archive_draft').allowed, true);
   assert.equal(checkStatusTransitionPermission(reviewerWithoutEdit, 'template', 'published', 'pending_archive_review').allowed, true);
   assert.equal(checkStatusTransitionPermission(reviewerWithoutEdit, 'document', 'published', 'pending_archive_approval').allowed, true);
+});
+
+test('default-matrix Auditor and Consultant roles can reach bound document read endpoints without broad documents.view', () => {
+  const auditorPerms = ['documents.file_access'];
+  const consultantPerms = ['documents.review', 'documents.comment', 'documents.approve'];
+
+  assert.equal(evaluateDynamicRoutePermission({ method: 'GET', path: '/api/all-docs' } as any, auditorPerms, ['temporary_view']), true);
+  assert.equal(evaluateDynamicRoutePermission({ method: 'GET', path: '/api/get_document/doc-1' } as any, auditorPerms, ['temporary_view']), true);
+  assert.equal(evaluateDynamicRoutePermission({ method: 'GET', path: '/api/all-docs' } as any, consultantPerms, ['consultant']), true);
+  assert.equal(evaluateDynamicRoutePermission({ method: 'GET', path: '/api/get_document/doc-1' } as any, consultantPerms, ['consultant']), true);
+  assert.equal(evaluateDynamicRoutePermission({ method: 'GET', path: '/api/documents/doc-1/notes' } as any, consultantPerms, ['consultant']), true);
+
+  // Scoped roles do not widen template reads or attachment reads (attachments still check documents.file_access in routePermissionTable).
+  assert.equal(evaluateDynamicRoutePermission({ method: 'GET', path: '/api/templates/1' } as any, auditorPerms, ['temporary_view']), null);
+  assert.equal(evaluateDynamicRoutePermission({ method: 'GET', path: '/api/attachments/document/doc-1' } as any, consultantPerms, ['consultant']), null);
+
+  // Non-scoped roles without documents.view stay strict (null -> routePermissionTable requires documents.view).
+  assert.equal(evaluateDynamicRoutePermission({ method: 'GET', path: '/api/all-docs' } as any, [], ['view_only']), null);
+
+  // Reassign candidates accepts either reassign_own or reassign_others.
+  assert.equal(evaluateDynamicRoutePermission({ method: 'GET', path: '/api/reassign-candidates' } as any, ['tasks.reassign_own']), true);
+  assert.equal(evaluateDynamicRoutePermission({ method: 'GET', path: '/api/reassign-candidates' } as any, ['tasks.reassign_others']), true);
+  assert.equal(evaluateDynamicRoutePermission({ method: 'GET', path: '/api/reassign-candidates' } as any, ['documents.view']), false);
 });

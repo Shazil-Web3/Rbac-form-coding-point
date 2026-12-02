@@ -5,9 +5,14 @@ import { loadUserRbac, requirePermission } from "./rbacMiddleware";
 import { clearEffectiveAccessCache } from "../access/accessControl";
 import { MemberAssignmentError, assertRbacAssignmentAllowed, assertSameOrgOrSuperAdmin } from "../auth/memberRbacAssignment";
 
-// Approved default snapshot: rbac_default_permissions table first,
-// rbac-default-template.json / catalog fallback when the table is empty.
+// Approved default snapshot: rbac-default-template.json / catalog first so
+// template updates take effect immediately on Revert to Default, falling back
+// to rbac_default_permissions when the template file is unavailable.
 async function readDefaultPermissions(pool: any) {
+  const templateDefaults = loadDefaultTemplate();
+  if (templateDefaults && Object.keys(templateDefaults).length > 0) {
+    return templateDefaults;
+  }
   try {
     const { rows }: any = await pool.query(
       'SELECT role_key, permission_key FROM rbac_default_permissions'
@@ -21,9 +26,9 @@ async function readDefaultPermissions(pool: any) {
       return map;
     }
   } catch (error) {
-    console.warn('rbac_default_permissions unreadable, using template file:', (error as Error).message);
+    console.warn('rbac_default_permissions unreadable:', (error as Error).message);
   }
-  return loadDefaultTemplate();
+  return templateDefaults;
 }
 
 async function writeRolePermissions(connection: any, roleId: any, permissionKeys: any) {

@@ -38,7 +38,7 @@ import type { PreviewApprover, PreviewCategory } from './previewItemTypes';
 import ReviewPendingModal from './modals/ReviewPendingModal';
 import { useDirectApprovalWarning } from '../shared/DirectApprovalWarning';
 import { defaultDueDatePickerValue } from '../../utils/defaultDueDate';
-import { canCommentEntity, canEditEntity, hasPermission, isAdminActor } from '../../utils/permissions';
+import { canAccessDocumentFiles, canCommentEntity, canEditEntity, hasPermission, isAdminActor } from '../../utils/permissions';
 
 // Lock content for the whole in-progress lifecycle (sent for review/approval through
 // published) — matching what EditDocumentHub already does for documents. A rejected
@@ -529,6 +529,7 @@ const TemplatePreview = ({
                      associationType="template" 
                      associationId={parsedTemplate?.id} 
                      canEdit={canEditAttachments} 
+                     canAccessFiles={canAccessDocumentFiles(currentUser)}
                    />
                  </TabPane>
 

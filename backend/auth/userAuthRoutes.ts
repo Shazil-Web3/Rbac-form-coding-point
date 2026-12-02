@@ -679,7 +679,10 @@ export function registerUserRoutes({
       const orgId = req.user!.organization_id || req.user!.orgId;
       const permissions: string[] = Array.isArray(req.user!.permissions) ? req.user!.permissions : [];
       // Old: also users.view, which is not in the RBAC matrix.
-      const mayViewAllUsers = Boolean(req.user!.isSuperAdmin) || permissions.includes('users.account_management_tab') || permissions.includes('users.manage');
+      const mayViewAllUsers = Boolean(req.user!.isSuperAdmin)
+        || permissions.includes('users.account_management_tab')
+        || permissions.includes('users.manage')
+        || permissions.includes('tasks.reassign_others');
 
       let sql = 'SELECT id, first_name, last_name, email, role, department FROM users WHERE organization_id = ? AND status != ?';
       const params: any[] = [orgId, 'inactive'];

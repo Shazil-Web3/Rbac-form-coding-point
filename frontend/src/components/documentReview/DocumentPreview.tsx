@@ -1,5 +1,5 @@
 import React, { useRef, useState, useEffect } from 'react';
-import { hasPermission, canEditEntity, canCommentEntity, isAdminActor } from '../../utils/permissions';
+import { hasPermission, canAccessDocumentFiles, canEditEntity, canCommentEntity, isAdminActor } from '../../utils/permissions';
 import apiClient from '../../api/apiClient';
 import { Tabs, Spin, Card, Row, Col, Button, Badge, Tooltip, Tag } from 'antd';
 import moment from 'moment';
@@ -699,6 +699,7 @@ const DocumentPreview = ({
                     associationType="document" 
                     associationId={parsedTemplate?.document_id || parsedTemplate?.id} 
                     canEdit={canEditAttachments} 
+                    canAccessFiles={canAccessDocumentFiles(currentUser)}
                     status={parsedTemplate?.status}
                   />
                 </TabPane>
