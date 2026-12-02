@@ -7,7 +7,8 @@ import {
   getEffectiveAccess,
   getEffectiveAccessCached,
   getEffectiveRole,
-  isOrganizationMismatch
+  isOrganizationMismatch,
+  toMatrixPermission
 } from "./accessControl";
 import { classifySocketEvent } from "../collaboration";
 import { BUILTIN_PERMISSIONS } from "../rbac/rbacCatalog";
@@ -309,4 +310,44 @@ test('default-matrix Auditor and Consultant roles can reach bound document read 
   assert.equal(evaluateDynamicRoutePermission({ method: 'GET', path: '/api/reassign-candidates' } as any, ['tasks.reassign_own']), true);
   assert.equal(evaluateDynamicRoutePermission({ method: 'GET', path: '/api/reassign-candidates' } as any, ['tasks.reassign_others']), true);
   assert.equal(evaluateDynamicRoutePermission({ method: 'GET', path: '/api/reassign-candidates' } as any, ['documents.view']), false);
+});
+
+test('every lifecycle endpoint denies (403) when its matrix permission is missing', () => {
+  const isAllowed = (method: string, path: string, perms: string[], body?: any) => {
+    const req = { method, path, body } as any;
+    const dynamic = evaluateDynamicRoutePermission(req, perms);
+    if (dynamic !== null) return dynamic;
+    const reqPerm = toMatrixPermission(classifyRequest(req));
+    return canAccess(perms, reqPerm.feature, reqPerm.action);
+  };
+
+  const cases: [string, string, string, any?][] = [
+    ['GET', '/api/templates', 'templates.view'],
+    ['GET', '/api/templates/1', 'templates.view'],
+    ['GET', '/api/get_template/tpl-1', 'templates.view'],
+    ['GET', '/api/get_template_content/tpl-1', 'templates.view'],
+    ['GET', '/api/documents', 'documents.view'],
+    ['GET', '/api/all-docs', 'documents.view'],
+    ['GET', '/api/get_document/doc-1', 'documents.view'],
+    ['GET', '/api/attachments/document/doc-1', 'documents.file_access'],
+    ['GET', '/api/template_categories/1', 'folders.access'],
+    ['PUT', '/api/template_review/tpl-1', 'templates.review'],
+    ['PUT', '/api/template_approve/tpl-1', 'templates.approve'],
+    ['PUT', '/api/update_template/tpl-1', 'templates.edit'],
+    ['POST', '/api/newtemplate', 'templates.create'],
+    ['DELETE', '/api/remove_template/tpl-1', 'templates.delete_draft'],
+    ['PUT', '/api/document_review/doc-1', 'documents.review'],
+    ['PUT', '/api/document_approve/doc-1', 'documents.approve'],
+    ['PUT', '/api/update_document/doc-1', 'documents.edit'],
+    ['POST', '/api/create-document', 'documents.create'],
+    ['POST', '/api/documents/doc-1/revise', 'documents.create'],
+    ['DELETE', '/api/remove_document/doc-1', 'documents.delete'],
+    ['PUT', '/api/templates/tpl-1/status', 'templates.obsolete', { status: 'archive_draft' }],
+    ['PUT', '/api/documents/doc-1/status', 'documents.obsolete', { status: 'archived' }],
+  ];
+
+  for (const [method, path, perm, body] of cases) {
+    assert.equal(isAllowed(method, path, [], body), false, `${method} ${path} must deny (403) without ${perm}`);
+    assert.equal(isAllowed(method, path, [perm], body), true, `${method} ${path} must allow with ${perm}`);
+  }
 });

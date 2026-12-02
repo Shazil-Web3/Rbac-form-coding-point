@@ -157,6 +157,7 @@ export const ROUTE_PERMISSION_TABLE: [string, string, string, string][] = [
   ['POST', '^/api/references/check-obsolete/?$', 'references', 'create'],
   ['POST', '^/api/references/check-inbound/?$', 'references', 'create'],
   ['GET', '^/api/template-version-notice/[^/]+/?$', 'templates', 'view'],
+  ['GET', '^/api/templates/?$', 'templates', 'view'],
   ['GET', '^/api/templates/[^/]+/?$', 'templates', 'view'],
   ['GET', '^/api/get_template/[^/]+/?$', 'templates', 'view'],
   ['GET', '^/api/get_template_content/[^/]+/?$', 'templates', 'view'],
