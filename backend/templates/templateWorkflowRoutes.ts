@@ -9,7 +9,7 @@ import { assertUserTemplateAccess } from "../documents/resourceAccessChecks";
 import { userHasPermission } from "../access/accessControl";
 import { checkStatusTransitionPermission, requiredResourceActionForTransition } from "../access/statusTransitionPermissions";
 import { cleanContentForAI } from "./aiContentCleaner";
-import { resetWorkflowState, retireParentTemplatesToArchived, hasOtherApproverBesidesAuthor } from "../documents/workflowStatusHelpers";
+import { resetWorkflowState, retireParentTemplatesToArchived, hasOtherApproverBesidesAuthor, isWorkflowApprovalComplete } from "../documents/workflowStatusHelpers";
 import type { StoredWorkflow } from "../types/approvalWorkflow";
 import { stripReviewMarkup, stripReviewMarkupFromPages } from "../utils/reviewMarkupCleaner";
 
@@ -430,8 +430,8 @@ app.put('/api/template_approve/:templateId', authenticateToken, async (req: Requ
       };
     }
 
-    // Check if all approvers have approved
-    const allApproved = templateApprovers.approvers.every(a => a.status === 'Approved');
+    // Check if all approvers have approved (including at least one non-author approver)
+    const allApproved = isWorkflowApprovalComplete(templateApprovers, currentTemplate.created_by);
     let newStatus;
     if (currentTemplate.status === 'pending_archive_approval') {
       newStatus = allApproved ? 'archived' : 'pending_archive_approval';

@@ -240,3 +240,52 @@ export function hasOtherApproverBesidesAuthor(
     return hasIdentity && !matchesId && !matchesEmail;
   });
 }
+
+/**
+ * Returns true only when every assigned approver has approved AND (when creatorId is set)
+ * at least one distinct non-author approver has approved.
+ */
+export function isWorkflowApprovalComplete(
+  workflowData: string | ApprovalWorkflow | WorkflowPerson[] | null | undefined,
+  creatorId: number | string | null | undefined,
+  creatorEmail?: string | null
+): boolean {
+  if (!workflowData) return false;
+
+  let parsed: any = workflowData;
+  if (typeof workflowData === "string") {
+    try {
+      parsed = JSON.parse(workflowData);
+    } catch {
+      return false;
+    }
+  }
+
+  const approvers: any[] = Array.isArray(parsed)
+    ? parsed
+    : Array.isArray(parsed?.approvers)
+      ? parsed.approvers
+      : [];
+
+  if (approvers.length === 0) return false;
+  if (!approvers.every((a) => a?.status === "Approved")) return false;
+
+  if (creatorId === null || creatorId === undefined || String(creatorId).trim() === "") {
+    return true;
+  }
+
+  const normalizedCreatorId = String(creatorId).trim();
+  const normalizedCreatorEmail = creatorEmail ? creatorEmail.trim().toLowerCase() : "";
+
+  return approvers.some((entry) => {
+    if (!entry || typeof entry !== "object" || entry.status !== "Approved") return false;
+    const entryId = entry.userId ?? entry.id;
+    const entryEmail = typeof entry.email === "string" ? entry.email.trim().toLowerCase() : "";
+    const matchesId =
+      entryId !== null && entryId !== undefined && String(entryId).trim() === normalizedCreatorId;
+    const matchesEmail = normalizedCreatorEmail.length > 0 && entryEmail === normalizedCreatorEmail;
+    const hasIdentity =
+      (entryId !== null && entryId !== undefined && String(entryId).trim() !== "") || entryEmail.length > 0;
+    return hasIdentity && !matchesId && !matchesEmail;
+  });
+}

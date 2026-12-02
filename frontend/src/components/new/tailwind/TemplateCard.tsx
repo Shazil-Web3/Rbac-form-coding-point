@@ -247,7 +247,7 @@ export default function TemplateCard({ template, onAction, currentUser }: Templa
               </button>
               <button 
                 onClick={() => onAction('delete', id)}
-                disabled={!ownsOrAdmin || !canDeleteRow}
+                disabled={!isOwner || !canDeleteRow}
                 className="p-1.5 text-error hover:bg-error-container rounded disabled:opacity-40" 
                 title="Delete"
               >
@@ -325,7 +325,7 @@ export default function TemplateCard({ template, onAction, currentUser }: Templa
                     </button>
                     <button
                       onClick={() => { setMenuOpen(false); onAction('revert', id); }}
-                      disabled={!ownsOrAdmin || !canDeleteRow}
+                      disabled={!isOwner || !canDeleteRow}
                       className="w-full px-4 py-2 hover:bg-surface-container-low text-on-surface disabled:opacity-40 flex items-center gap-2 font-semibold"
                     >
                       <span className="material-symbols-outlined" style={{ fontSize: '16px' }}>settings_backup_restore</span>
@@ -333,7 +333,7 @@ export default function TemplateCard({ template, onAction, currentUser }: Templa
                     </button>
                     <button
                       onClick={() => { setMenuOpen(false); onAction('unsubmit', id); }}
-                      disabled={!ownsOrAdmin || !canDeleteRow}
+                      disabled={!isOwner || !canDeleteRow}
                       className="w-full px-4 py-2 hover:bg-surface-container-low text-on-surface disabled:opacity-40 flex items-center gap-2 font-semibold"
                     >
                       <span className="material-symbols-outlined" style={{ fontSize: '16px' }}>undo</span>

@@ -19,6 +19,8 @@ import {
   canDeleteOrPullBackEntity,
   canObsoleteEntity,
   isAdminActor,
+  isSoleAuthorApprover,
+  SOLE_AUTHOR_APPROVAL_BLOCKED_MSG,
 } from '../../../../utils/permissions';
 import type { AuthUser } from '../../../../types';
 import type { PreviewActionHandler, PreviewItem, PreviewStage } from './previewTypes';
@@ -89,7 +91,7 @@ function ActionButton({ stage, item, isDocument, onEdit, onAction, isAuthor, isR
   const canCreateDocOrItem = canCreateEntity(currentUser, isTemplate);
   const canEdit = canEditEntity(currentUser, isTemplate, item);
   const canApprove = canApproveEntity(currentUser, isTemplate, item);
-  const canDeleteOrPullBack = canDeleteOrPullBackEntity(currentUser, isTemplate);
+  const canDeleteOrPullBack = canDeleteOrPullBackEntity(currentUser, isTemplate, item);
   const canObsolete = canObsoleteEntity(currentUser, isTemplate);
 
   const viewOnlyButton = (label = 'View Full File') => (
@@ -157,10 +159,10 @@ function ActionButton({ stage, item, isDocument, onEdit, onAction, isAuthor, isR
     }
     if (statusLower === 'approved') {
       const canPublish = isAdminActor(currentUser) && canApprove;
-      if (isAuthor && (canPublish || canDeleteOrPullBack)) {
+      if ((isAuthor && canPublish) || canDeleteOrPullBack) {
         return (
           <div className="space-y-2 w-full">
-            {canPublish && (
+            {isAuthor && canPublish && (
             <button
               onClick={() => onAction('publish', item.id, item.itemType)}
               className="w-full bg-emerald-600 hover:bg-emerald-700 text-white font-bold h-11 px-6 rounded-xl flex items-center justify-center gap-2 transition-colors shadow-sm text-sm"
@@ -187,18 +189,29 @@ function ActionButton({ stage, item, isDocument, onEdit, onAction, isAuthor, isR
     if (isReviewerOrApprover) {
       const isArchiveReview = statusLower === 'pending_archive_review';
       const isArchiveApproval = statusLower === 'pending_archive_approval';
+      const isApprovalStage = statusLower === 'pending_approval' || isArchiveApproval;
+      const approveBlockedByAuthor = isApprovalStage && isSoleAuthorApprover(currentUser, item, isTemplate);
       const approveLabel = isArchiveApproval ? 'Approve Archive' : isArchiveReview ? 'Complete Archive Review' : 'Approve & Sign';
       const rejectLabel = (isArchiveReview || isArchiveApproval) ? 'Decline Archive' : 'Decline / Reject';
 
       return (
         <div className="space-y-2 w-full">
           <button
-            onClick={() => onAction('approve', item.id, item.itemType)}
-            className="w-full bg-emerald-600 hover:bg-emerald-700 text-white font-bold h-11 px-6 rounded-xl flex items-center justify-center gap-2 transition-colors shadow-sm text-sm"
+            onClick={() => !approveBlockedByAuthor && onAction('approve', item.id, item.itemType)}
+            disabled={approveBlockedByAuthor}
+            title={approveBlockedByAuthor ? SOLE_AUTHOR_APPROVAL_BLOCKED_MSG : undefined}
+            className={`w-full font-bold h-11 px-6 rounded-xl flex items-center justify-center gap-2 transition-colors shadow-sm text-sm ${
+              approveBlockedByAuthor
+                ? 'bg-surface-container-high text-on-surface-variant/50 cursor-not-allowed'
+                : 'bg-emerald-600 hover:bg-emerald-700 text-white'
+            }`}
           >
             <span className="material-symbols-outlined text-[18px]">check_circle</span>
             <span>{approveLabel}</span>
           </button>
+          {approveBlockedByAuthor && (
+            <p className="text-[11px] text-amber-700 text-center">{SOLE_AUTHOR_APPROVAL_BLOCKED_MSG}</p>
+          )}
           <button
             onClick={() => onAction('reject', item.id, item.itemType)}
             className="w-full bg-red-600 hover:bg-red-700 text-white font-bold h-11 px-6 rounded-xl flex items-center justify-center gap-2 transition-colors shadow-sm text-sm"

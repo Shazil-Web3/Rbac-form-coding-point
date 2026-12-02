@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { resetWorkflowState, hasOtherApproverBesidesAuthor } from "./workflowStatusHelpers";
+import { resetWorkflowState, hasOtherApproverBesidesAuthor, isWorkflowApprovalComplete } from "./workflowStatusHelpers";
 import { isSameDepartmentForDocumentEdit } from "./resourceAccessChecks";
 
 const workflow = {
@@ -57,4 +57,43 @@ test("isSameDepartmentForDocumentEdit enforces matching department when document
   assert.equal(isSameDepartmentForDocumentEdit("QA", null), false);
   assert.equal(isSameDepartmentForDocumentEdit("QA", " qa "), true);
   assert.equal(isSameDepartmentForDocumentEdit(null, "Engineering"), true);
+});
+
+test("isWorkflowApprovalComplete requires at least one non-author approver to have approved", () => {
+  assert.equal(
+    isWorkflowApprovalComplete(
+      { reviewers: [], approvers: [{ userId: 1, email: "gabe@x.com", status: "Approved" }] },
+      1,
+      "gabe@x.com"
+    ),
+    false
+  );
+  assert.equal(
+    isWorkflowApprovalComplete(
+      {
+        reviewers: [],
+        approvers: [
+          { userId: 1, email: "gabe@x.com", status: "Approved" },
+          { userId: 2, email: "william@x.com", status: "pending" },
+        ],
+      },
+      1,
+      "gabe@x.com"
+    ),
+    false
+  );
+  assert.equal(
+    isWorkflowApprovalComplete(
+      {
+        reviewers: [],
+        approvers: [
+          { userId: 1, email: "gabe@x.com", status: "Approved" },
+          { userId: 2, email: "william@x.com", status: "Approved" },
+        ],
+      },
+      1,
+      "gabe@x.com"
+    ),
+    true
+  );
 });

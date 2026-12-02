@@ -5,7 +5,7 @@ import { CheckOutlined, CloseCircleOutlined } from '@ant-design/icons';
 import type { AuthUser } from '../../../types';
 import type { PreviewItem } from '../../new/tailwind/UnifiedPreviewModal/previewTypes';
 import type { PreviewApprover } from '../previewItemTypes';
-import { canApproveEntity, canReviewEntity } from '../../../utils/permissions';
+import { canApproveEntity, canReviewEntity, isSoleAuthorApprover, SOLE_AUTHOR_APPROVAL_BLOCKED_MSG } from '../../../utils/permissions';
 
 /** Which side of the workflow the current user is on, and their own entry in it. */
 interface CurrentUserWorkflowRole {
@@ -160,9 +160,10 @@ const TemplateApproversBar = ({
   };
 
   const isTemplate = isDocument !== undefined ? !isDocument : !parsedTemplate?.document_id;
-  const canReview = canReviewEntity(currentUser, isTemplate);
-  const canApprove = canApproveEntity(currentUser, isTemplate);
+  const canReview = canReviewEntity(currentUser, isTemplate, parsedTemplate);
+  const canApprove = canApproveEntity(currentUser, isTemplate, parsedTemplate);
   const canReject = canApprove || canReview;
+  const soleAuthorBlocked = isSoleAuthorApprover(currentUser, parsedTemplate, isTemplate);
 
   if (actionsOnly) {
     if (!currentUser?.email) return null;
@@ -191,7 +192,8 @@ const TemplateApproversBar = ({
     } else if (role === 'approver') {
       if (!canApprove && !canReject) return null;
       const isActive = isApproverStageActive();
-      const approveStyle = isActive 
+      const approveEnabled = isActive && !soleAuthorBlocked;
+      const approveStyle = approveEnabled 
         ? { backgroundColor: '#52c41a', borderColor: '#52c41a', fontSize: '11px', height: '24px', padding: '0 8px' }
         : { backgroundColor: '#f5f5f5', borderColor: '#d9d9d9', color: 'rgba(0, 0, 0, 0.25)', cursor: 'not-allowed', fontSize: '11px', height: '24px', padding: '0 8px' };
       const rejectStyle = !isActive 
@@ -202,9 +204,11 @@ const TemplateApproversBar = ({
         <Space size={4}>
           {canApprove && (
             <Button
-              type={isActive ? "primary" : "default"}
+              type={approveEnabled ? "primary" : "default"}
               icon={<CheckOutlined />}
               loading={isApproving}
+              disabled={soleAuthorBlocked}
+              title={soleAuthorBlocked ? SOLE_AUTHOR_APPROVAL_BLOCKED_MSG : undefined}
               onClick={handleApproveClick}
               size="small"
               style={approveStyle}
@@ -298,7 +302,8 @@ const TemplateApproversBar = ({
                   );
                 } else if (role === 'approver' && (canApprove || canReject)) {
                   const isActive = isApproverStageActive();
-                  const approveStyle = isActive 
+                  const approveEnabled = isActive && !soleAuthorBlocked;
+                  const approveStyle = approveEnabled 
                     ? { backgroundColor: '#52c41a', borderColor: '#52c41a', fontSize: '11px', height: '24px', padding: '0 8px' }
                     : { backgroundColor: '#f5f5f5', borderColor: '#d9d9d9', color: 'rgba(0, 0, 0, 0.25)', cursor: 'not-allowed', fontSize: '11px', height: '24px', padding: '0 8px' };
                   const rejectStyle = !isActive 
@@ -309,9 +314,11 @@ const TemplateApproversBar = ({
                     <Space size={4}>
                       {canApprove && (
                         <Button
-                          type={isActive ? "primary" : "default"}
+                          type={approveEnabled ? "primary" : "default"}
                           icon={<CheckOutlined />}
                           loading={isApproving}
+                          disabled={soleAuthorBlocked}
+                          title={soleAuthorBlocked ? SOLE_AUTHOR_APPROVAL_BLOCKED_MSG : undefined}
                           onClick={handleApproveClick}
                           size="small"
                           style={approveStyle}

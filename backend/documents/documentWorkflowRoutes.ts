@@ -5,7 +5,7 @@ import { refuseWhenArchived } from "../documents/contentLock";
 import type { NextFunction, Request, Response } from "express";
 import type { ServerDependencies } from "../types/serverDependencies";
 import { assertUserDocumentAccess } from "./resourceAccessChecks";
-import { resetWorkflowState, retireParentDocumentsToArchived, hasOtherApproverBesidesAuthor } from "./workflowStatusHelpers";
+import { resetWorkflowState, retireParentDocumentsToArchived, hasOtherApproverBesidesAuthor, isWorkflowApprovalComplete } from "./workflowStatusHelpers";
 import { setDocumentWorkflowPermissionGranter } from "./documentApproverSync";
 import type { StoredWorkflow } from "../types/approvalWorkflow";
 import { cleanPublishedDocument } from "./publishedDocumentCleaner";
@@ -1112,7 +1112,7 @@ app.put('/api/document_approve/:documentId', authenticateToken, async (req: Requ
         };
       }
     }
-    const allApproved = workflow.approvers.every((a) => a.status === 'Approved');
+    const allApproved = isWorkflowApprovalComplete(workflow, docResult[0].created_by);
     let newStatus;
     if (docResult[0].status === 'pending_archive_approval') {
       newStatus = allApproved ? 'archived' : 'pending_archive_approval';

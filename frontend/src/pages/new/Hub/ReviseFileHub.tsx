@@ -145,7 +145,7 @@ export default function ReviseFileHub({ isDocument = true }: { isDocument?: bool
   const canReviewItem = canReviewEntity(user, isTemplateEntity);
   const canApproveItem = canApproveEntity(user, isTemplateEntity);
   const canCommentItem = canCommentEntity(user, isTemplateEntity);
-  const canPullBackItem = canDeleteOrPullBackEntity(user, isTemplateEntity);
+  const canPullBackItem = canDeleteOrPullBackEntity(user, isTemplateEntity, item);
   const isAdminUser = isAdminActor(user);
 
   const isDraft = String(item?.status ?? '').toLowerCase() === 'draft';
@@ -706,7 +706,7 @@ export default function ReviseFileHub({ isDocument = true }: { isDocument?: bool
   const canSaveDraft = isDraft && isAuthor && canEditItem;
   const canSubmitDraft = isDraft && isAuthor && (canCreateItem || canEditItem);
   const canPublishApproved = statusLower === 'approved' && isAdminUser && canApproveItem;
-  const canRevertApproved = statusLower === 'approved' && isAuthor && canPullBackItem;
+  const canRevertApproved = statusLower === 'approved' && canPullBackItem;
   const canSignCurrentStage = isReviewerOrApprover && !isDraft && statusLower !== 'approved' && statusLower !== 'published' && (isReviewStage ? canReviewItem : canApproveItem);
   const canRejectCurrentStage = isReviewerOrApprover && !isDraft && statusLower !== 'approved' && statusLower !== 'published' && (isReviewStage ? canReviewItem : (canApproveItem || canReviewItem));
 

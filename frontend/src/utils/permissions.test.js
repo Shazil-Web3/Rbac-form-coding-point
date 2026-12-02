@@ -1,14 +1,15 @@
 import {
   canApproveEntity,
   canCommentEntity,
+  canDeleteOrPullBackEntity,
   canEditEntity,
   canReviewEntity,
   hasSameDepartmentForDocumentEdit,
+  isSoleAuthorApprover,
   isUserInvitedToItem,
 } from "./permissions";
-import type { AuthUser } from "../types";
 
-const reviewerUser: AuthUser = {
+const reviewerUser = {
   id: 22,
   email: "reviewer@example.com",
   role: "reviewer",
@@ -26,7 +27,7 @@ const reviewerUser: AuthUser = {
   ],
 };
 
-const adminUser: AuthUser = {
+const adminUser = {
   id: 1,
   email: "admin@example.com",
   role: "admin",
@@ -76,5 +77,50 @@ describe("per-ID invitation & Same Dept permission checks", () => {
 
     // Admin bypasses invitation and dept restrictions
     expect(canEditEntity(adminUser, "document", invitedOtherDeptDoc)).toBe(true);
+  });
+
+  it("identifies sole-author approver per document without hiding approval on other documents", () => {
+    const authorOwnDocSolo = {
+      created_by: 22,
+      approvers: JSON.stringify({ reviewers: [], approvers: [{ userId: 22 }] }),
+    };
+    const authorOwnDocWithCoApprover = {
+      created_by: 22,
+      approvers: JSON.stringify({ reviewers: [], approvers: [{ userId: 22 }, { userId: 99 }] }),
+    };
+    const someoneElsesDoc = {
+      created_by: 99,
+      approvers: JSON.stringify({ reviewers: [], approvers: [{ userId: 22 }] }),
+    };
+
+    expect(isSoleAuthorApprover(reviewerUser, authorOwnDocSolo, "document")).toBe(true);
+    expect(isSoleAuthorApprover(reviewerUser, authorOwnDocWithCoApprover, "document")).toBe(false);
+    expect(isSoleAuthorApprover(reviewerUser, someoneElsesDoc, "document")).toBe(false);
+    expect(canApproveEntity(reviewerUser, "document", someoneElsesDoc)).toBe(true);
+  });
+
+  it("enforces permission + non-published + ownership (no role bypass) for Delete / Withdraw", () => {
+    const ownerWithPerm = {
+      id: 22,
+      role: "author",
+      permissions: ["documents.delete", "templates.delete_draft"],
+    };
+    const adminNotOwnerWithPerm = {
+      id: 1,
+      role: "admin",
+      accessLevel: { key: "org_admin", name: "Admin" },
+      permissions: ["documents.delete", "templates.delete_draft"],
+    };
+
+    const draftDoc = { created_by: 22, status: "draft" };
+    const inReviewDoc = { created_by: 22, status: "pending_review" };
+    const publishedDoc = { created_by: 22, status: "published" };
+
+    expect(canDeleteOrPullBackEntity(ownerWithPerm, "document", draftDoc)).toBe(true);
+    expect(canDeleteOrPullBackEntity(ownerWithPerm, "document", inReviewDoc)).toBe(true);
+    expect(canDeleteOrPullBackEntity(ownerWithPerm, "document", publishedDoc)).toBe(false);
+    // Admin who does NOT own the record cannot delete/withdraw
+    expect(canDeleteOrPullBackEntity(adminNotOwnerWithPerm, "document", draftDoc)).toBe(false);
+    expect(canDeleteOrPullBackEntity(adminNotOwnerWithPerm, "template", { created_by: 22, status: "draft" })).toBe(false);
   });
 });

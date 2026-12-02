@@ -19,6 +19,7 @@ export type LifecycleEntity = "template" | "document";
 export interface ItemAccessSubject {
   created_by?: number | string | null;
   department?: string | null;
+  status?: string | null;
   template_approvers?: unknown;
   approvers?: unknown;
   permission_type?: string | null;
@@ -134,6 +135,49 @@ export const canApproveEntity = (
   return item ? isUserInvitedToItem(user, item, entityType) : true;
 };
 
+export const SOLE_AUTHOR_APPROVAL_BLOCKED_MSG = "Requires approval by a different person.";
+
+/**
+ * True when the user is the item's creator and there is no other distinct approver assigned.
+ * Used to disable Approve in the UI for this specific item without hiding Approve globally.
+ */
+export const isSoleAuthorApprover = (
+  user: AuthUser | null | undefined,
+  item: ItemAccessSubject | null | undefined,
+  entityType: LifecycleEntity | boolean
+): boolean => {
+  if (!user || !item) return false;
+  if (item.created_by === undefined || item.created_by === null) return false;
+  if (String(item.created_by) !== String(user.id)) return false;
+
+  const rawWorkflow = isTemplateEntityType(entityType) ? item.template_approvers : item.approvers;
+  if (!rawWorkflow) return true;
+  let parsed: any = rawWorkflow;
+  if (typeof rawWorkflow === "string") {
+    try {
+      parsed = JSON.parse(rawWorkflow);
+    } catch {
+      return true;
+    }
+  }
+  const approvers: any[] = Array.isArray(parsed)
+    ? parsed
+    : Array.isArray(parsed?.approvers)
+      ? parsed.approvers
+      : [];
+  const userEmail = String(user.email || "").trim().toLowerCase();
+  const hasOtherApprover = approvers.some((entry) => {
+    if (!entry || typeof entry !== "object") return false;
+    const entryId = entry.userId ?? entry.id;
+    const entryEmail = typeof entry.email === "string" ? entry.email.trim().toLowerCase() : "";
+    const matchesId = entryId !== undefined && entryId !== null && String(entryId) === String(user.id);
+    const matchesEmail = Boolean(userEmail) && entryEmail === userEmail;
+    const hasIdentity = (entryId !== undefined && entryId !== null && String(entryId) !== "") || entryEmail.length > 0;
+    return hasIdentity && !matchesId && !matchesEmail;
+  });
+  return !hasOtherApprover;
+};
+
 export const canCommentEntity = (
   user: AuthUser | null | undefined,
   entityType: LifecycleEntity | boolean,
@@ -149,10 +193,15 @@ export const canCommentEntity = (
 
 export const canDeleteOrPullBackEntity = (
   user: AuthUser | null | undefined,
-  entityType: LifecycleEntity | boolean
+  entityType: LifecycleEntity | boolean,
+  item?: ItemAccessSubject | null
 ): boolean => {
   const isTpl = entityType === true || entityType === "template";
-  return hasPermission(user, isTpl ? "templates.delete_draft" : "documents.delete");
+  if (!hasPermission(user, isTpl ? "templates.delete_draft" : "documents.delete")) return false;
+  if (!item) return true;
+  const statusLower = String(item.status || "").trim().toLowerCase();
+  if (statusLower === "published" || statusLower === "active") return false;
+  return item.created_by !== undefined && item.created_by !== null && String(item.created_by) === String(user?.id);
 };
 
 export const canObsoleteEntity = (user: AuthUser | null | undefined, entityType: LifecycleEntity | boolean): boolean =>

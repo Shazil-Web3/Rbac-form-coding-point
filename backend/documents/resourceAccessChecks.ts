@@ -186,7 +186,11 @@ export async function assertUserDocumentAccess(
     return !activeRoleKeys.includes("tech_support");
   }
 
-  if (requiredAction === "delete" || requiredAction === "author_only") {
+  if (requiredAction === "delete") {
+    return isCreator;
+  }
+
+  if (requiredAction === "author_only") {
     if (isCreator || userPerms.includes("author")) return true;
     if (activeRoleKeys.includes("org_admin") || activeRoleKeys.includes("super_admin")) return true;
     return false;
@@ -281,9 +285,7 @@ export async function assertUserTemplateAccess(
   }
 
   if (requiredAction === "delete") {
-    if (isCreator || isAdmin) return true;
-    if (templateRoleKeys.includes("super_admin") || templateRoleKeys.includes("org_admin")) return true;
-    return false;
+    return isCreator;
   }
 
   if (requiredAction === "write" || requiredAction === "edit" || requiredAction === "comment") {

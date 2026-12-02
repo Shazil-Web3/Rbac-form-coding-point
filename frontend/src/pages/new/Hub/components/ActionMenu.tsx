@@ -50,7 +50,7 @@ export default function ActionMenu({ item, activeTab, onAction, viewAllReadOnly 
   const canCreateDocumentRow = canCreateEntity(user, 'document');
   const canReviewRow = canReviewEntity(user, isTemplate, item);
   const canApproveRow = canApproveEntity(user, isTemplate, item);
-  const canDeleteRow = canDeleteOrPullBackEntity(user, isTemplate);
+  const canDeleteRow = canDeleteOrPullBackEntity(user, isTemplate, item);
   const canObsoleteRow = canObsoleteEntity(user, isTemplate);
   const statusLower = String(item.status || '').toLowerCase();
 
@@ -92,8 +92,8 @@ export default function ActionMenu({ item, activeTab, onAction, viewAllReadOnly 
   const canResume = !isAuditor && !isConsultant && !viewAllLocked && (
     item.status === 'archive_draft' ? canObsoleteRow : canEditRow
   ) && (isOwner || isAdminRole || isInvolved);
-  const canSeeDelete = !isAuditor && !isConsultant && !viewAllLocked && canDeleteRow && (isOwner || isAdminRole);
-  const canPullBack = !isAuditor && !isConsultant && !viewAllLocked && canDeleteRow && (isOwner || isAdminRole);
+  const canSeeDelete = !isAuditor && !isConsultant && !viewAllLocked && canDeleteRow;
+  const canPullBack = !isAuditor && !isConsultant && !viewAllLocked && canDeleteRow;
 
   const inDraftView = activeTab === 'Draft' || (activeTab === 'In Progress' && isDraftItem);
   const hasDraftActions = inDraftView && (canResume || canSeeDelete || canViewRow);
