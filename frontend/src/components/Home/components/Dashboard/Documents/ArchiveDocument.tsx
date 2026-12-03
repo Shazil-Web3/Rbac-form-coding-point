@@ -658,6 +658,7 @@ const ArchiveDocument = ({
         handleRemoveTemplateApprover={handleRemoveDocumentApprover}
         onSubmit={handleModalSubmit}
         entityLabel="Document"
+        documentId={document?.document_id || document?.id || null}
         mode="archive"
         title={`Submit Document for Archive ${approverType === 'review' ? 'Review' : 'Approval'}`}
         submitButtonLabel={`Submit for Archive ${approverType === 'review' ? 'Review' : 'Approval'}`}

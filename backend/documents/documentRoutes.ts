@@ -21,6 +21,7 @@ import { NOT_SELECTABLE_STATUSES, checkRelatedDocumentsPublishGate, publishGateM
 import { cleanPublishedDocument } from "./publishedDocumentCleaner";
 import { userHasPermission } from "../access/accessControl";
 import { checkStatusTransitionPermission, requiredResourceActionForTransition } from "../access/statusTransitionPermissions";
+import { validateDocumentWorkflowAssignees } from "./workflowAssigneeGuard";
 
 
 export function registerCoreDocumentRoutes({
@@ -576,6 +577,12 @@ app.post('/api/create-document', authenticateToken, async (req: Request, res: Re
   }
 
   let workflowJson = null;
+  if (approversBody) {
+    const assigneeCheck = await validateDocumentWorkflowAssignees(pool, approversBody, null);
+    if (!assigneeCheck.allowed) {
+      return res.status(403).json({ success: false, error: assigneeCheck.error, message: assigneeCheck.error });
+    }
+  }
   if (approversBody && (docStatus === 'pending_review' || docStatus === 'pending_approval')) {
     try {
       workflowJson =
@@ -1434,6 +1441,13 @@ app.put('/api/update_document/:documentId', authenticateToken, async (req: Reque
     if (notes !== undefined && !canCommentDoc && String(notes ?? '') !== String(existingDoc?.notes ?? '')) {
       const msg = 'Forbidden: Missing documents.comment permission';
       return res.status(403).json({ success: false, error: msg, message: msg });
+    }
+
+    if (approvers !== undefined) {
+      const assigneeCheck = await validateDocumentWorkflowAssignees(pool, approvers, documentId);
+      if (!assigneeCheck.allowed) {
+        return res.status(403).json({ success: false, error: assigneeCheck.error, message: assigneeCheck.error });
+      }
     }
 
     const canObsoleteDoc = userHasPermission(req.user, 'documents.obsolete');

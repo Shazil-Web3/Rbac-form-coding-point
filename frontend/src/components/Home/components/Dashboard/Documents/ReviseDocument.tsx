@@ -9,7 +9,7 @@ import { successAlert, errorAlert, toastAlert, warningAlert } from '../../../../
 import { getMissingMandatoryDepartments } from '../../../../../utils/mandatoryApprovers';
 import { Card, Form, Input, Button, Select, DatePicker, Row, Col, Tag, Typography, Alert, Tabs, Badge, Dropdown, Tooltip, message, Empty, Table, Radio, Modal, ConfigProvider } from 'antd';
 import { PlusOutlined, CloseOutlined, FileTextOutlined, FileTextTwoTone, TeamOutlined as TeamOutlinedTwo, EditOutlined, FileSearchOutlined, LeftOutlined, RightOutlined, DownOutlined, InfoCircleOutlined, SaveOutlined, PaperClipOutlined, BookOutlined, TeamOutlined, MessageOutlined, ArrowLeftOutlined } from '@ant-design/icons';
-import { canCommentEntity, canEditEntity } from '../../../../../utils/permissions';
+import { canCommentEntity, canEditEntity, isEligibleWorkflowCandidate } from '../../../../../utils/permissions';
 import UnifiedTextEditor from '../../../../TipTapEditor/EditorSwitch';
 import { stripCommentHighlights, countBlanksInHtml } from '../../../../../utils/templateUtils';
 import { useAutoSave } from '../Templates/CreateTemplate/hooks/useAutoSave';
@@ -1881,6 +1881,9 @@ const ReviseDocument = ({ fetchUserData, document, user, users, templates, depar
                     const currentArray = approverType === 'review' ? documentWorkflowApprovers.reviewers : documentWorkflowApprovers.approvers;
                     const alreadyAdded = currentArray.some(a => String(a.userId || a.id) === String(u.id || u.userId));
                     if (alreadyAdded) return false;
+                    if (!isEligibleWorkflowCandidate(u, 'document', currentDocumentId || document?.document_id || document?.id)) {
+                      return false;
+                    }
                     if (approverType === 'review') {
                       return u.status !== 'inactive';
                     } else {

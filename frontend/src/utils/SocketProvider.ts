@@ -25,8 +25,9 @@ export const socket = io(process.env.REACT_APP_SERVER_URL || "http://localhost:5
   transports: ["websocket", "polling"],
   timeout: 20000,
   reconnection: true,
-  reconnectionAttempts: 5,
+  reconnectionAttempts: Infinity,
   reconnectionDelay: 1000,
+  reconnectionDelayMax: 5000,
   forceNew: false,
   autoConnect: true,
   auth: (cb) => {
@@ -38,8 +39,11 @@ export const useSocketStatus = () => {
   const [isConnected, setIsConnected] = useState(socket.connected);
 
   useEffect(() => {
-    // Sync immediately with current socket state
+    // Sync immediately with current socket state and kick off reconnect if needed
     setIsConnected(socket.connected);
+    if (!socket.connected && !socket.active && getAccessToken()) {
+      socket.connect();
+    }
 
     const onConnect = () => setIsConnected(true);
     // 'reconnect' fires on the Manager (socket.io), not on the Socket: subscribing it on
@@ -66,7 +70,9 @@ export const useSocketStatus = () => {
 
 // Helper to manually update socket auth token when user logs in or refreshes token
 export const updateSocketAuth = (token?: string | null) => {
-  socket.auth = { token: token || getAccessToken() };
+  socket.auth = (cb) => {
+    cb({ token: token || getAccessToken() });
+  };
   if (!socket.connected) {
     socket.connect();
   }

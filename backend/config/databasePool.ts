@@ -16,6 +16,14 @@ net.setDefaultAutoSelectFamily(false);
 // COUNT(*) / BIGINT come back as strings by default; mysql2 returned numbers.
 pgTypes.setTypeParser(20, (value: string) => parseInt(value, 10));
 
+// Postgres (Neon) runs in GMT/UTC and stores UTC wall-clock strings in TIMESTAMP WITHOUT TIME ZONE (OID 1114).
+// Appending 'Z' prevents node-postgres from shifting timestamps by the local OS timezone offset.
+pgTypes.setTypeParser(1114, (value: string) => {
+  if (!value) return null;
+  const normalized = value.includes("T") ? value : value.replace(" ", "T");
+  return /(?:Z|[+-]\d{2}(?::?\d{2})?)$/i.test(normalized) ? new Date(normalized) : new Date(`${normalized}Z`);
+});
+
 // Issue #4: the app may ONLY connect as the Postgres role "app_runtime"
 // (DATABASE_URL). Owner / migration_admin URLs must fail fast, never connect.
 // RBAC stays untouched: it is app-level (per person), this is Postgres-level (per app).

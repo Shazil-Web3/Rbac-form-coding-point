@@ -55,8 +55,9 @@ export const isUserInvitedToItem = (
   if (item.permission_type && String(item.permission_type).toLowerCase() !== "viewer") {
     return true;
   }
-  const rawWorkflow = isTemplateEntityType(entityType) ? item.template_approvers : item.approvers;
-  const people = extractWorkflowPeople(rawWorkflow);
+  const primaryRaw = isTemplateEntityType(entityType) ? item.template_approvers : item.approvers;
+  const fallbackRaw = isTemplateEntityType(entityType) ? item.approvers : item.template_approvers;
+  const people = [...extractWorkflowPeople(primaryRaw), ...extractWorkflowPeople(fallbackRaw)];
   const userEmail = String(user.email || "").trim().toLowerCase();
   return people.some((person) => {
     if (!person || typeof person !== "object") return false;
@@ -137,6 +138,56 @@ export const canApproveEntity = (
 
 export const SOLE_AUTHOR_APPROVAL_BLOCKED_MSG = "Requires approval by a different person.";
 
+export interface WorkflowCandidateLike {
+  id?: number | string;
+  userId?: number | string;
+  role?: string | null;
+  rbac_role_key?: string | null;
+  status?: string | null;
+  is_auditor?: boolean;
+  is_consultant?: boolean;
+  consultant_document_id?: string | null;
+  consultant_bound_doc_ids?: Array<string | number> | null;
+  accessLevel?: { key?: string | null } | null;
+}
+
+/**
+ * Filters Author's "Select Reviewers / Approvers" dropdown:
+ * - Auditors (temporary_view) NEVER appear in review/approve invitation lists.
+ * - Consultants appear ONLY for Documents AND ONLY when Admin bound them to this specific documentId.
+ */
+export const isEligibleWorkflowCandidate = (
+  candidate: WorkflowCandidateLike | null | undefined,
+  entityType: LifecycleEntity | boolean,
+  documentId?: string | number | null
+): boolean => {
+  if (!candidate || candidate.status === "inactive") return false;
+  const roleKey = String(
+    candidate.rbac_role_key || candidate.accessLevel?.key || candidate.role || ""
+  )
+    .trim()
+    .toLowerCase();
+
+  if (candidate.is_auditor || roleKey === "temporary_view") return false;
+
+  const isConsultant = Boolean(candidate.is_consultant) || roleKey === "consultant";
+  if (isConsultant) {
+    if (isTemplateEntityType(entityType)) return false;
+    const targetDocId =
+      documentId !== undefined && documentId !== null && String(documentId).trim() !== ""
+        ? String(documentId).trim()
+        : "";
+    if (!targetDocId) return false;
+    const primaryBound = String(candidate.consultant_document_id || "").trim();
+    const extraBounds = Array.isArray(candidate.consultant_bound_doc_ids)
+      ? candidate.consultant_bound_doc_ids.map((d) => String(d).trim())
+      : [];
+    return primaryBound === targetDocId || extraBounds.includes(targetDocId);
+  }
+
+  return true;
+};
+
 /**
  * True when the user is the item's creator and there is no other distinct approver assigned.
  * Used to disable Approve in the UI for this specific item without hiding Approve globally.
@@ -150,21 +201,25 @@ export const isSoleAuthorApprover = (
   if (item.created_by === undefined || item.created_by === null) return false;
   if (String(item.created_by) !== String(user.id)) return false;
 
-  const rawWorkflow = isTemplateEntityType(entityType) ? item.template_approvers : item.approvers;
-  if (!rawWorkflow) return true;
-  let parsed: any = rawWorkflow;
-  if (typeof rawWorkflow === "string") {
-    try {
-      parsed = JSON.parse(rawWorkflow);
-    } catch {
-      return true;
+  const primaryRaw = isTemplateEntityType(entityType) ? item.template_approvers : item.approvers;
+  const fallbackRaw = isTemplateEntityType(entityType) ? item.approvers : item.template_approvers;
+  const extractApprovers = (raw: unknown): any[] => {
+    if (!raw) return [];
+    let parsed: any = raw;
+    if (typeof raw === "string") {
+      try {
+        parsed = JSON.parse(raw);
+      } catch {
+        return [];
+      }
     }
-  }
-  const approvers: any[] = Array.isArray(parsed)
-    ? parsed
-    : Array.isArray(parsed?.approvers)
-      ? parsed.approvers
-      : [];
+    if (Array.isArray(parsed)) {
+      return parsed.filter((e) => e && typeof e === "object" && (e.userId !== undefined || e.id !== undefined || e.email));
+    }
+    return Array.isArray(parsed?.approvers) ? parsed.approvers : [];
+  };
+  const approvers = [...extractApprovers(primaryRaw), ...extractApprovers(fallbackRaw)];
+  if (!primaryRaw && !fallbackRaw) return true;
   const userEmail = String(user.email || "").trim().toLowerCase();
   const hasOtherApprover = approvers.some((entry) => {
     if (!entry || typeof entry !== "object") return false;

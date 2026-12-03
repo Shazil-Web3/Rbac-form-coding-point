@@ -24,6 +24,8 @@ interface OrganizationUser {
   template_approver?: 'yes' | 'no';
   rbac_role_key?: string | null;
   rbac_role_name?: string | null;
+  is_auditor?: boolean;
+  is_consultant?: boolean;
 }
 
 interface TopbarProps {
@@ -86,8 +88,10 @@ export default function Topbar({ title, user, onMenuToggle, searchVal, onSearchC
     },
     ...orgUsers.filter(u => !isRealUser(u)).map(u => {
       const fullName = `${u.first_name || ''} ${u.last_name || ''}`.trim() || u.email;
+      const resolvedKey = u.is_auditor ? 'temporary_view' : (u.is_consultant ? 'consultant' : u.rbac_role_key);
+      const resolvedLabel = u.is_auditor ? 'Auditor' : (u.is_consultant ? 'Consultant' : (u.rbac_role_name || u.role));
       return {
-        label: describeActor(u.role, u.first_name, u.last_name, u.email),
+        label: describeActor(resolvedLabel, u.first_name, u.last_name, u.email),
         value: String(u.id),
         user: {
           id: u.id,
@@ -101,8 +105,8 @@ export default function Topbar({ title, user, onMenuToggle, searchVal, onSearchC
           email: u.email,
           organization_id: u.organization_id || u.orgId || u.org_id,
           template_approver: u.template_approver || 'no',
-          ...((u.rbac_role_key === 'temporary_view' || u.rbac_role_key === 'consultant')
-            ? { accessLevel: { key: u.rbac_role_key, name: u.rbac_role_name || '' } }
+          ...((resolvedKey === 'temporary_view' || resolvedKey === 'consultant')
+            ? { accessLevel: { key: resolvedKey, name: resolvedLabel || '' } }
             : {})
         }
       };

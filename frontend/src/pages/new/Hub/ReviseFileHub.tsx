@@ -1131,6 +1131,7 @@ export default function ReviseFileHub({ isDocument = true }: { isDocument?: bool
             setApprovalsModalVisible(false);
           })}
           entityLabel={isDocument ? 'Document' : 'Template'}
+          documentId={isDocument ? (item?.document_id || item?.id || null) : null}
         />
         {directApprovalWarning}
 

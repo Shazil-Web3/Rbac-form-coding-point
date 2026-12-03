@@ -5,6 +5,7 @@ import {
   canEditEntity,
   canReviewEntity,
   hasSameDepartmentForDocumentEdit,
+  isEligibleWorkflowCandidate,
   isSoleAuthorApprover,
   isUserInvitedToItem,
 } from "./permissions";
@@ -122,5 +123,25 @@ describe("per-ID invitation & Same Dept permission checks", () => {
     // Admin who does NOT own the record cannot delete/withdraw
     expect(canDeleteOrPullBackEntity(adminNotOwnerWithPerm, "document", draftDoc)).toBe(false);
     expect(canDeleteOrPullBackEntity(adminNotOwnerWithPerm, "template", { created_by: 22, status: "draft" })).toBe(false);
+  });
+
+  it("filters Auditors out of reviewer/approver dropdowns and scopes Consultants to their Admin-bound document", () => {
+    const auditorCandidate = { id: 10, role: "viewer", rbac_role_key: "temporary_view", is_auditor: true, status: "active" };
+    const consultantCandidate = {
+      id: 20,
+      role: "reviewer",
+      rbac_role_key: "consultant",
+      is_consultant: true,
+      consultant_document_id: "doc-x",
+      consultant_bound_doc_ids: ["doc-x"],
+      status: "active",
+    };
+
+    expect(isEligibleWorkflowCandidate(auditorCandidate, "document", "doc-x")).toBe(false);
+    expect(isEligibleWorkflowCandidate(auditorCandidate, "template", null)).toBe(false);
+    expect(isEligibleWorkflowCandidate(consultantCandidate, "document", "doc-x")).toBe(true);
+    expect(isEligibleWorkflowCandidate(consultantCandidate, "document", "doc-y")).toBe(false);
+    expect(isEligibleWorkflowCandidate(consultantCandidate, "document", null)).toBe(false);
+    expect(isEligibleWorkflowCandidate(consultantCandidate, "template", "doc-x")).toBe(false);
   });
 });

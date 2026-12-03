@@ -183,6 +183,42 @@ test('active RBAC grants are used instead of the legacy role', async () => {
   assert.deepEqual(access.accessLevel, { key: 'author', name: 'Author' });
 });
 
+test('scoped temporary_view role wins over legacy view_only fallback when user holds both', async () => {
+  const futureExpiry = new Date(Date.now() + 60 * 60_000);
+  const pool = {
+    async query(query: any) {
+      if (query.includes('COUNT(*)')) return { rows: [{ n: 0 }] };
+      if (query.includes('FROM users u')) {
+        return { rows: [{
+          email: 'auditor@example.com',
+          role: 'viewer',
+          status: 'active',
+          token_version: 1,
+          access_expires_at: null
+        }] };
+      }
+      if (query.includes('user_roles ur')) {
+        return {
+          rows: [
+            { role_key: 'view_only', name: 'View', permission_key: 'documents.view', expires_at: null },
+            { role_key: 'temporary_view', name: 'Auditor', permission_key: 'documents.file_access', expires_at: futureExpiry }
+          ]
+        };
+      }
+      return { rows: [] };
+    }
+  };
+
+  const access = await getEffectiveAccess(pool, {
+    id: 9,
+    email: 'auditor@example.com',
+    role: 'viewer'
+  });
+
+  assert.equal(access.expired, false);
+  assert.equal(access.accessLevel?.key, 'temporary_view');
+});
+
 test('handing a review over (reassign) is governed by the Tasks permissions of the matrix', () => {
   const me = { id: 7, email: 'gabe@x.com' };
   const reassign = (path: string, body: object) =>

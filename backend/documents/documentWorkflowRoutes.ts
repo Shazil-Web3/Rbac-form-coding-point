@@ -15,6 +15,7 @@ import { checkStatusTransitionPermission, requiredResourceActionForTransition } 
 import { logDocumentStatusChange } from "./documentStatusAudit";
 import { isStatusTransitionAllowed, transitionDeniedMessage, canApproveInStatus } from "./workflowTransitionGuard";
 import { findMissingMandatoryDepartments } from "./mandatoryApprovers";
+import { validateDocumentWorkflowAssignees } from "./workflowAssigneeGuard";
 
 /** Client rule (meeting of 2026-11-17): only an Admin / Super Admin may publish. Approvers do not. */
 function isAdminOrSuperAdmin(user: { role?: string; isSuperAdmin?: boolean } | undefined): boolean {
@@ -572,6 +573,15 @@ app.put('/api/documents/:id/status', authenticateToken, async (req: Request, res
         message: 'Access denied'
       });
     }
+    if (status === 'pending_review' || status === 'pending_approval' || req.body.approvers || req.body.template_approvers) {
+      const [existingWorkflowRows] = await pool.execute('SELECT approvers FROM documents WHERE document_id = ?', [id]);
+      const workflowToCheck = req.body.approvers || req.body.template_approvers || existingWorkflowRows?.[0]?.approvers;
+      const assigneeCheck = await validateDocumentWorkflowAssignees(pool, workflowToCheck, id);
+      if (!assigneeCheck.allowed) {
+        return res.status(403).json({ success: false, message: assigneeCheck.error, error: assigneeCheck.error });
+      }
+    }
+
     // Mandatory departments (same rule as the UI popup): sending for approval needs an approver from each of them.
     if (status === 'pending_approval') {
       const missing = await findMissingMandatoryDepartments(pool, id, req.body.approvers || req.body.template_approvers);

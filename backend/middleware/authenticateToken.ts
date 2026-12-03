@@ -211,16 +211,20 @@ export const authenticateToken = async (req: Request, res: Response, next: NextF
       }
     }
 
-    // RBAC: load this user's roles and permissions. In development a mocked role ignores the stored RBAC assignment.
+    // RBAC: load this user's roles and permissions. In development a role-only mock ignores the stored RBAC assignment;
+    // when impersonating a specific user ID via Permissions Actor, load that target user's real RBAC assignments.
     const hasDevMockHeaders = process.env.NODE_ENV !== "production" &&
       Boolean(req.headers["x-mock-role"] || req.headers["x-mock-user-id"] || req.headers["x-mock-email"]);
+    const mockActorById = process.env.NODE_ENV !== "production" && Boolean(req.headers["x-mock-user-id"]);
     const access = await getEffectiveAccessCached(databasePool.raw, {
       ...user,
+      id: effectiveUserId,
+      email: effectiveEmail,
       role: effectiveRole,
-      ignoreAccessLevelAssignment: process.env.NODE_ENV !== "production" && Boolean(req.headers["x-mock-role"]),
-      _preloadedAccessRow: user,
+      ignoreAccessLevelAssignment: process.env.NODE_ENV !== "production" && Boolean(req.headers["x-mock-role"]) && !mockActorById,
+      ...(!mockActorById ? { _preloadedAccessRow: user } : {}),
     });
-    if (access.expired) {
+    if (access.expired && !mockActorById) {
       return res.status(403).json({
         error: "Access has expired. Contact a super admin for a new assignment.",
         code: "ACCESS_EXPIRED",
@@ -240,7 +244,7 @@ export const authenticateToken = async (req: Request, res: Response, next: NextF
       permissions: access.permissions,
       accessExpiresAt: access.expiresAt,
       isSuperAdmin: access.isSuperAdmin,
-      ...(!hasDevMockHeaders && Array.isArray(access.roleKeys) ? { activeRoleKeys: access.roleKeys } : {}),
+      ...((!hasDevMockHeaders || mockActorById) && Array.isArray(access.roleKeys) ? { activeRoleKeys: access.roleKeys } : {}),
     };
 
     if (isOrganizationMismatch(req, authenticatedUser)) {

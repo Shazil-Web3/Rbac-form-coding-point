@@ -2,6 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { resetWorkflowState, hasOtherApproverBesidesAuthor, isWorkflowApprovalComplete } from "./workflowStatusHelpers";
 import { isSameDepartmentForDocumentEdit } from "./resourceAccessChecks";
+import { extractWorkflowAssigneeRefs, validateWorkflowAssigneeRecords } from "./workflowAssigneeGuard";
 
 const workflow = {
   reviewers: [
@@ -96,4 +97,33 @@ test("isWorkflowApprovalComplete requires at least one non-author approver to ha
     ),
     true
   );
+});
+
+test("validateWorkflowAssigneeRecords blocks Auditors and unbound Consultants, allows bound Consultant on target doc", () => {
+  const byId = new Map([
+    ["10", { id: 10, email: "auditor@x.com", is_auditor: true, is_consultant: false }],
+    [
+      "20",
+      {
+        id: 20,
+        email: "consultant@x.com",
+        is_auditor: false,
+        is_consultant: true,
+        consultant_document_id: "doc-x",
+        bound_document_ids: ["doc-x"],
+      },
+    ],
+  ]);
+  const byEmail = new Map([
+    ["auditor@x.com", byId.get("10")!],
+    ["consultant@x.com", byId.get("20")!],
+  ]);
+
+  const auditorRefs = extractWorkflowAssigneeRefs({ reviewers: [{ userId: 10 }], approvers: [] });
+  assert.equal(validateWorkflowAssigneeRecords(auditorRefs, "doc-x", byId, byEmail).allowed, false);
+
+  const consultantRefs = extractWorkflowAssigneeRefs({ reviewers: [{ userId: 20 }], approvers: [] });
+  assert.equal(validateWorkflowAssigneeRecords(consultantRefs, "doc-y", byId, byEmail).allowed, false);
+  assert.equal(validateWorkflowAssigneeRecords(consultantRefs, null, byId, byEmail).allowed, false);
+  assert.equal(validateWorkflowAssigneeRecords(consultantRefs, "doc-x", byId, byEmail).allowed, true);
 });

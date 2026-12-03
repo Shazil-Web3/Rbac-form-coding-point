@@ -509,12 +509,19 @@ function registerRbacRoutes({ app, pool, authenticateToken, logAuditEvent }: { a
           [req.params.userId, role.id, req.user.userId]
         );
 
-        await pool.query(
-          `UPDATE users SET access_expires_at = ${expiresSql},
-             token_version = token_version + 1
-           WHERE id = $1`,
-          [req.params.userId]
-        );
+        if (expiresSql !== 'NULL') {
+          await pool.query(
+            `UPDATE users SET access_expires_at = ${expiresSql},
+               token_version = token_version + 1
+             WHERE id = $1`,
+            [req.params.userId]
+          );
+        } else {
+          await pool.query(
+            `UPDATE users SET token_version = token_version + 1 WHERE id = $1`,
+            [req.params.userId]
+          );
+        }
 
         if (logAuditEvent) {
           const { rows: target }: any = await pool.query(

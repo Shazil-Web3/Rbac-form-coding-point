@@ -171,8 +171,8 @@ const TemplateApproversBar = ({
     if (!roleObj) return null;
     
     const { role, user } = roleObj;
-    const userStatus = user.status?.toLowerCase();
-    
+    const userStatus = (user.status || 'pending').toLowerCase();
+
     if (userStatus !== 'pending') return null;
 
     if (role === 'reviewer') {

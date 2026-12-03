@@ -711,8 +711,26 @@ export function registerUserRoutes({
       const orgId = req.user!.organization_id || req.user!.orgId;
       const [users] = await pool.execute(
         `SELECT u.id, u.first_name, u.last_name, u.email, u.employee_number, u.role, u.department, u.site, u.template_approver, u.status,
+                u.consultant_document_id,
                 ur_top.name AS rbac_role_name,
-                ur_top.role_key AS rbac_role_key
+                ur_top.role_key AS rbac_role_key,
+                EXISTS (
+                  SELECT 1 FROM user_roles ur
+                  JOIN roles r ON r.id = ur.role_id
+                  WHERE ur.user_id = u.id AND r.role_key = 'temporary_view'
+                    AND (ur.expires_at IS NULL OR ur.expires_at > NOW())
+                ) AS is_auditor,
+                EXISTS (
+                  SELECT 1 FROM user_roles ur
+                  JOIN roles r ON r.id = ur.role_id
+                  WHERE ur.user_id = u.id AND r.role_key = 'consultant'
+                    AND (ur.expires_at IS NULL OR ur.expires_at > NOW())
+                ) AS is_consultant,
+                ARRAY(
+                  SELECT DISTINCT dp.document_id
+                  FROM documentpermissions dp
+                  WHERE dp.user_id = u.id AND dp.status = 'active'
+                ) AS consultant_bound_doc_ids
          FROM users u
          LEFT JOIN LATERAL (
            SELECT r.name, r.role_key
@@ -720,7 +738,9 @@ export function registerUserRoutes({
            JOIN roles r ON r.id = ur.role_id
            WHERE ur.user_id = u.id
              AND (ur.expires_at IS NULL OR ur.expires_at > NOW())
-           ORDER BY r.is_system DESC, r.name
+           ORDER BY r.is_system DESC,
+                    (CASE r.role_key WHEN 'temporary_view' THEN 0 WHEN 'consultant' THEN 1 ELSE 2 END),
+                    r.name
            LIMIT 1
          ) ur_top ON true
          WHERE u.organization_id = ? AND u.status != ?`,

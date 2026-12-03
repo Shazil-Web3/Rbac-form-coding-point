@@ -82,6 +82,7 @@ interface UnifiedApproversModalProps {
   handleRemoveTemplateApprover: (userId: number | string) => void;
   onSubmit: () => void;
   entityLabel?: string;
+  documentId?: string | number | null;
   mode?: 'default' | 'archive';
   title?: string;
   submitButtonLabel?: string;
@@ -100,6 +101,7 @@ export default function UnifiedApproversModal({
   handleRemoveTemplateApprover,
   onSubmit,
   entityLabel = 'Template',
+  documentId = null,
   mode = 'default',
   title,
   submitButtonLabel,
@@ -137,6 +139,31 @@ export default function UnifiedApproversModal({
   const availableUsers = (users || []).filter((u) => {
     const alreadyAdded = currentArray.some((added) => String(added.id || added.userId) === String(u.id || u.userId));
     if (alreadyAdded) return false;
+    const uCandidate = u as {
+      id?: number | string;
+      userId?: number | string;
+      role?: string | null;
+      rbac_role_key?: string | null;
+      status?: string | null;
+      is_auditor?: boolean;
+      is_consultant?: boolean;
+      consultant_document_id?: string | null;
+      consultant_bound_doc_ids?: Array<string | number> | null;
+      accessLevel?: { key?: string | null } | null;
+    };
+    const roleKey = String(uCandidate.rbac_role_key || uCandidate.accessLevel?.key || u.role || '').trim().toLowerCase();
+    if (uCandidate.is_auditor || roleKey === 'temporary_view') return false;
+    const isConsultant = Boolean(uCandidate.is_consultant) || roleKey === 'consultant';
+    if (isConsultant) {
+      if (entity.toLowerCase() === 'template') return false;
+      const targetDocId = documentId !== undefined && documentId !== null ? String(documentId).trim() : '';
+      if (!targetDocId) return false;
+      const primaryBound = String(uCandidate.consultant_document_id || '').trim();
+      const extraBounds = Array.isArray(uCandidate.consultant_bound_doc_ids)
+        ? uCandidate.consultant_bound_doc_ids.map((d) => String(d).trim())
+        : [];
+      if (primaryBound !== targetDocId && !extraBounds.includes(targetDocId)) return false;
+    }
 
     if (effectiveApproverType === 'review') {
       return u.status !== 'inactive';

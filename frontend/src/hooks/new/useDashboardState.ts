@@ -76,6 +76,14 @@ export default function useDashboardState(
   // View Only users (client notes) also start on Published: In Progress is hidden for them.
   const defaultTab = (user && ['temporary_view', 'view_only'].includes(getActiveRbacKey(user))) ? 'Published' : (initialActiveTab || 'In Progress');
   const [activeTab, setActiveTab] = useState<DashboardTab>(defaultTab);
+  const currentRbacKey = getActiveRbacKey(user);
+  useEffect(() => {
+    if (currentRbacKey === 'temporary_view' || currentRbacKey === 'view_only') {
+      setActiveTab('Published');
+    } else if (currentRbacKey === 'consultant') {
+      setActiveTab('In Progress');
+    }
+  }, [currentRbacKey]);
   const [viewAllReadOnly, setViewAllReadOnly] = useState(false);
   const [viewMode, setViewMode] = useState<DashboardViewMode>(() => {
     return (localStorage.getItem('dashboard_view_mode') as DashboardViewMode | null) || 'list';
@@ -239,7 +247,8 @@ export default function useDashboardState(
       setLoading(true);
 
       // Parallelize all requests using Promise.allSettled for maximum speed
-      const allowTemplatesView = canViewEntity(user, 'template');
+      const activeRoleKey = getActiveRbacKey(user);
+      const allowTemplatesView = activeRoleKey !== 'temporary_view' && activeRoleKey !== 'consultant' && canViewEntity(user, 'template');
       const allowDocumentsView = canViewHubDocuments(user);
       const [tRes, cRes, dRes, deptsRes, usersRes] = await Promise.allSettled([
         allowTemplatesView ? listTemplates(userId) : Promise.resolve([]),
@@ -904,7 +913,11 @@ export default function useDashboardState(
     // auditors never see DRAFT / In Progress items. Other roles keep the rule below.
     if (getActiveRbacKey(user) === 'temporary_view') {
       const s = (item.status || '').toLowerCase();
-      return s === 'published' || s === 'active' || s === 'pending_revision';
+      return type === 'document' && s === 'published';
+    }
+    if (getActiveRbacKey(user) === 'consultant') {
+      const s = (item.status || '').toLowerCase();
+      return type === 'document' && ['pending_review', 'reviewed', 'pending_approval', 'pending_revision'].includes(s);
     }
     if (isAdminActor(user) || getActiveRbacKey(user) === 'project_manager') return true;
     if (Number(item.created_by) === Number(user.id)) return true;

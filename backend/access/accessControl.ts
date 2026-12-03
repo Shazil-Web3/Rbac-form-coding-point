@@ -130,9 +130,13 @@ async function getEffectiveAccess(pool: any, user: any) {
     // Now Super Admin wins whenever the user holds it.
     accessKey = activeRoleKeys.includes('super_admin')
       ? 'super_admin'
-      : activeRoleKeys.includes(fallbackKey as string)
-        ? fallbackKey
-        : [...activeRoleKeys].sort()[0];
+      : activeRoleKeys.includes('temporary_view')
+        ? 'temporary_view'
+        : activeRoleKeys.includes('consultant')
+          ? 'consultant'
+          : activeRoleKeys.includes(fallbackKey as string)
+            ? fallbackKey
+            : [...activeRoleKeys].sort()[0];
   }
 
   const isSuperAdmin = configuredSuperAdmin || accessKey === 'super_admin';
