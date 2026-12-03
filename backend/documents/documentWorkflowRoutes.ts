@@ -11,7 +11,7 @@ import type { StoredWorkflow } from "../types/approvalWorkflow";
 import { cleanPublishedDocument } from "./publishedDocumentCleaner";
 import { checkRelatedDocumentsPublishGate, publishGateMessage } from "./relatedDocumentsHelpers";
 import { userHasPermission } from "../access/accessControl";
-import { checkStatusTransitionPermission, requiredResourceActionForTransition } from "../access/statusTransitionPermissions";
+import { checkStatusTransitionPermission, enforceDeleteOrWithdrawOrder, requiredResourceActionForTransition } from "../access/statusTransitionPermissions";
 import { logDocumentStatusChange } from "./documentStatusAudit";
 import { isStatusTransitionAllowed, transitionDeniedMessage, canApproveInStatus } from "./workflowTransitionGuard";
 import { findMissingMandatoryDepartments } from "./mandatoryApprovers";
@@ -322,23 +322,39 @@ app.put('/api/update-document-status/:documentId', authenticateToken, async (req
       return res.status(404).json({ success: false, message: 'Document not found' });
     }
     const currentStatus = guardRows[0].status;
-    if (!isStatusTransitionAllowed(currentStatus, status)) {
-      return res.status(403).json({ success: false, message: transitionDeniedMessage(currentStatus, status) });
-    }
-
-    const permCheck = checkStatusTransitionPermission(req.user, 'document', currentStatus, status);
-    if (!permCheck.allowed) {
-      return res.status(403).json({
-        success: false,
-        message: permCheck.message,
-        error: permCheck.message
-      });
-    }
-
     const requiredAccess = requiredResourceActionForTransition(currentStatus, status, 'write');
-    const isAuthorized = await assertUserDocumentAccess(documentId, userId, pool, requiredAccess);
-    if (!isAuthorized) {
-      return res.status(403).json({ success: false, message: 'Access denied' });
+    if (requiredAccess === 'delete' || String(status).trim().toLowerCase() === 'draft') {
+      const withdrawOrder = await enforceDeleteOrWithdrawOrder({
+        user: req.user,
+        entityKind: 'document',
+        mode: 'withdraw',
+        currentStatus,
+        nextStatus: status,
+        isStatusAllowed: isStatusTransitionAllowed,
+        transitionBlockedMessage: transitionDeniedMessage(currentStatus, status),
+        checkOwnership: () => assertUserDocumentAccess(documentId, userId, pool, 'delete'),
+      });
+      if (!withdrawOrder.allowed) {
+        return res.status(403).json({ success: false, message: withdrawOrder.message, error: withdrawOrder.message });
+      }
+    } else {
+      if (!isStatusTransitionAllowed(currentStatus, status)) {
+        return res.status(403).json({ success: false, message: transitionDeniedMessage(currentStatus, status) });
+      }
+
+      const permCheck = checkStatusTransitionPermission(req.user, 'document', currentStatus, status);
+      if (!permCheck.allowed) {
+        return res.status(403).json({
+          success: false,
+          message: permCheck.message,
+          error: permCheck.message
+        });
+      }
+
+      const isAuthorized = await assertUserDocumentAccess(documentId, userId, pool, requiredAccess);
+      if (!isAuthorized) {
+        return res.status(403).json({ success: false, message: 'Access denied' });
+      }
     }
 
     // Related-documents publish gate: block when a related document is not published yet
@@ -433,23 +449,39 @@ app.put('/api/documents/:documentId/workflow-status', authenticateToken, async (
       return res.status(404).json({ success: false, message: 'Document not found' });
     }
     const currentStatus = currDoc[0].status;
-    // State rule (same as the UI): publish only from approved, archive only from published, etc.
-    if (!isStatusTransitionAllowed(currentStatus, status)) {
-      return res.status(403).json({ success: false, message: transitionDeniedMessage(currentStatus, status) });
-    }
-
-    const permCheck = checkStatusTransitionPermission(req.user, 'document', currentStatus, status);
-    if (!permCheck.allowed) {
-      return res.status(403).json({
-        success: false,
-        message: permCheck.message,
-        error: permCheck.message
-      });
-    }
-
     const requiredAccess = requiredResourceActionForTransition(currentStatus, status, 'write');
-    const ok = await assertUserDocumentAccess(documentId, userId, pool, requiredAccess);
-    if (!ok) return res.status(403).json({ success: false, message: 'Access denied' });
+    if (requiredAccess === 'delete' || String(status).trim().toLowerCase() === 'draft') {
+      const withdrawOrder = await enforceDeleteOrWithdrawOrder({
+        user: req.user,
+        entityKind: 'document',
+        mode: 'withdraw',
+        currentStatus,
+        nextStatus: status,
+        isStatusAllowed: isStatusTransitionAllowed,
+        transitionBlockedMessage: transitionDeniedMessage(currentStatus, status),
+        checkOwnership: () => assertUserDocumentAccess(documentId, userId, pool, 'delete'),
+      });
+      if (!withdrawOrder.allowed) {
+        return res.status(403).json({ success: false, message: withdrawOrder.message, error: withdrawOrder.message });
+      }
+    } else {
+      // State rule (same as the UI): publish only from approved, archive only from published, etc.
+      if (!isStatusTransitionAllowed(currentStatus, status)) {
+        return res.status(403).json({ success: false, message: transitionDeniedMessage(currentStatus, status) });
+      }
+
+      const permCheck = checkStatusTransitionPermission(req.user, 'document', currentStatus, status);
+      if (!permCheck.allowed) {
+        return res.status(403).json({
+          success: false,
+          message: permCheck.message,
+          error: permCheck.message
+        });
+      }
+
+      const ok = await assertUserDocumentAccess(documentId, userId, pool, requiredAccess);
+      if (!ok) return res.status(403).json({ success: false, message: 'Access denied' });
+    }
 
     // Related-documents publish gate: block when a related document is not published yet
     if (status === 'published') {
@@ -544,34 +576,50 @@ app.put('/api/documents/:id/status', authenticateToken, async (req: Request, res
       return res.status(404).json({ success: false, message: 'Document not found' });
     }
     const currentStatus = guardRows[0].status;
-    if (!isStatusTransitionAllowed(currentStatus, status)) {
-      return res.status(403).json({ success: false, message: transitionDeniedMessage(currentStatus, status) });
-    }
-
-    const permCheck = checkStatusTransitionPermission(req.user, 'document', currentStatus, status);
-    if (!permCheck.allowed) {
-      return res.status(403).json({
-        success: false,
-        message: permCheck.message,
-        error: permCheck.message
-      });
-    }
-
-    // Related-documents publish gate: block when a related document is not published yet
-    if (status === 'published') {
-      const gate = await checkRelatedDocumentsPublishGate(pool, id);
-      if (gate) {
-        return res.status(409).json({ success: false, message: publishGateMessage(gate.blockedBy), blockedBy: gate.blockedBy });
-      }
-    }
-
     const requiredAccess = requiredResourceActionForTransition(currentStatus, status, 'write');
-    const isAuthorized = await assertUserDocumentAccess(id, userId, pool, requiredAccess);
-    if (!isAuthorized) {
-      return res.status(403).json({
-        success: false,
-        message: 'Access denied'
+    if (requiredAccess === 'delete' || String(status).trim().toLowerCase() === 'draft') {
+      const withdrawOrder = await enforceDeleteOrWithdrawOrder({
+        user: req.user,
+        entityKind: 'document',
+        mode: 'withdraw',
+        currentStatus,
+        nextStatus: status,
+        isStatusAllowed: isStatusTransitionAllowed,
+        transitionBlockedMessage: transitionDeniedMessage(currentStatus, status),
+        checkOwnership: () => assertUserDocumentAccess(id, userId, pool, 'delete'),
       });
+      if (!withdrawOrder.allowed) {
+        return res.status(403).json({ success: false, message: withdrawOrder.message, error: withdrawOrder.message });
+      }
+    } else {
+      if (!isStatusTransitionAllowed(currentStatus, status)) {
+        return res.status(403).json({ success: false, message: transitionDeniedMessage(currentStatus, status) });
+      }
+
+      const permCheck = checkStatusTransitionPermission(req.user, 'document', currentStatus, status);
+      if (!permCheck.allowed) {
+        return res.status(403).json({
+          success: false,
+          message: permCheck.message,
+          error: permCheck.message
+        });
+      }
+
+      // Related-documents publish gate: block when a related document is not published yet
+      if (status === 'published') {
+        const gate = await checkRelatedDocumentsPublishGate(pool, id);
+        if (gate) {
+          return res.status(409).json({ success: false, message: publishGateMessage(gate.blockedBy), blockedBy: gate.blockedBy });
+        }
+      }
+
+      const isAuthorized = await assertUserDocumentAccess(id, userId, pool, requiredAccess);
+      if (!isAuthorized) {
+        return res.status(403).json({
+          success: false,
+          message: 'Access denied'
+        });
+      }
     }
     if (status === 'pending_review' || status === 'pending_approval' || req.body.approvers || req.body.template_approvers) {
       const [existingWorkflowRows] = await pool.execute('SELECT approvers FROM documents WHERE document_id = ?', [id]);

@@ -1237,6 +1237,7 @@ const CreateDocument = ({ navigate: propNavigate, user, users, templates, templa
         handleAddTemplateApprover={handleAddDocumentApprover}
         handleRemoveTemplateApprover={handleRemoveDocumentApprover}
         entityLabel="Document"
+        documentId={currentDocumentId || null}
         reviewerRoleSlug={DOC_REVIEWER_ROLE}
         approverRoleSlug={DOC_APPROVER_ROLE}
         onSubmit={async () => {

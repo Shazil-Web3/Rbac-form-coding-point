@@ -14,9 +14,9 @@ describe('ActionMenu Permissions', () => {
     jest.clearAllMocks();
   });
 
-  test('renders Publish button for Admin when item is approved in In Progress tab', () => {
+  test('renders Publish button (without Revert to Draft) for non-owner Admin when item is approved in In Progress tab', () => {
     useAuth.mockReturnValue({
-      // Publish now follows the RBAC matrix (templates/documents .approve) and the owner-or-admin rule (users.manage).
+      // Non-owner Admin can publish approved items, but Delete/Withdraw requires ownership + permission.
       user: { id: 1, role: 'admin', permissions: ['users.manage', 'documents.approve', 'templates.approve', 'documents.edit', 'templates.edit', 'documents.delete', 'templates.delete_draft'] }
     });
 
@@ -33,7 +33,7 @@ describe('ActionMenu Permissions', () => {
     fireEvent.click(menuButton);
 
     expect(screen.getByText('Publish')).toBeInTheDocument();
-    expect(screen.getByText('Revert to Draft')).toBeInTheDocument();
+    expect(screen.queryByText('Revert to Draft')).not.toBeInTheDocument();
   });
 
   test('does NOT render Publish button for Approver (non-admin) when item is approved', () => {
@@ -415,26 +415,29 @@ describe('ActionMenu Permissions', () => {
     expect(screen.queryByText('Discard')).not.toBeInTheDocument();
   });
 
-  test('admin WITH documents.delete (or isSuperAdmin) sees Edit + Discard on ANY draft', () => {
-    const item = {
+  test('admin WITH documents.delete sees Discard only on OWN draft, not someone else draft', () => {
+    const otherDraft = {
       id: 310,
       itemType: 'document',
       created_by: 2,
+      status: 'draft'
+    };
+    const ownDraft = {
+      id: 311,
+      itemType: 'document',
+      created_by: 1,
       status: 'draft'
     };
 
     useAuth.mockReturnValue({
       user: { id: 1, role: 'admin', permissions: ['users.manage', 'documents.view', 'documents.edit', 'documents.delete'] }
     });
-    const { rerender } = render(<ActionMenu item={item} activeTab="In Progress" onAction={onAction} />);
+    const { rerender } = render(<ActionMenu item={otherDraft} activeTab="In Progress" onAction={onAction} />);
     fireEvent.click(screen.getByTitle('More Actions'));
     expect(screen.getByText('Edit')).toBeInTheDocument();
-    expect(screen.getByText('Discard')).toBeInTheDocument();
+    expect(screen.queryByText('Discard')).not.toBeInTheDocument();
 
-    useAuth.mockReturnValue({
-      user: { id: 9, role: 'superadmin', isSuperAdmin: true, permissions: [] }
-    });
-    rerender(<ActionMenu item={item} activeTab="In Progress" onAction={onAction} />);
+    rerender(<ActionMenu item={ownDraft} activeTab="In Progress" onAction={onAction} />);
     expect(screen.getByText('Edit')).toBeInTheDocument();
     expect(screen.getByText('Discard')).toBeInTheDocument();
   });

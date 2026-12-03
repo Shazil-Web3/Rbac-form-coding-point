@@ -20,7 +20,7 @@ import { canChangeContentInReview, commentActivitySignature, isAssignedReviewer 
 import { NOT_SELECTABLE_STATUSES, checkRelatedDocumentsPublishGate, publishGateMessage } from "./relatedDocumentsHelpers";
 import { cleanPublishedDocument } from "./publishedDocumentCleaner";
 import { userHasPermission } from "../access/accessControl";
-import { checkStatusTransitionPermission, requiredResourceActionForTransition } from "../access/statusTransitionPermissions";
+import { checkStatusTransitionPermission, enforceDeleteOrWithdrawOrder, requiredResourceActionForTransition } from "../access/statusTransitionPermissions";
 import { validateDocumentWorkflowAssignees } from "./workflowAssigneeGuard";
 
 
@@ -1235,12 +1235,22 @@ app.get('/api/documents/:id', authenticateToken, async (req: Request, res: Respo
   try {
     const docId = req.params.id;
     const userId = req.user!.userId;
-    const isAuthorized = await assertUserDocumentAccess(docId, userId);
+    let isAuthorized = await assertUserDocumentAccess(docId, userId);
+    let document = await dbOps.getDocumentById(docId);
+
+    if (!isAuthorized && document) {
+      const scope = await getRestrictedDocScope(userId, req.user);
+      const isStudent = Array.isArray(req.user?.activeRoleKeys) && req.user.activeRoleKeys.includes('student');
+      if (!scope && !isStudent) {
+        const orgId = req.user!.organization_id || req.user!.orgId;
+        const status = String(document.status || '').toLowerCase();
+        isAuthorized = String(document.organization_id) === String(orgId) && ['published', 'revised', 'active'].includes(status);
+      }
+    }
+
     if (!isAuthorized) {
       return res.status(403).json({ error: 'Access denied' });
     }
-
-    let document = await dbOps.getDocumentById(docId);
 
     if (!document) {
       return res.status(404).json({ error: 'Document not found' });
@@ -1412,13 +1422,36 @@ app.put('/api/update_document/:documentId', authenticateToken, async (req: Reque
     );
     const existingDoc = existingDocRows?.[0] || null;
     const requestedStatus = req.body?.status;
+    const requestedStatusLowerCheck = String(requestedStatus ?? '').trim().toLowerCase();
+    const existingStatusLowerCheck = String(existingDoc?.status ?? '').trim().toLowerCase();
+    const isStatusChangingCheck = Boolean(requestedStatus !== undefined && existingDoc?.status && existingStatusLowerCheck !== requestedStatusLowerCheck);
     const requiredAccess = notesOnly
       ? 'comment'
       : requestedStatus !== undefined
         ? requiredResourceActionForTransition(existingDoc?.status, requestedStatus, 'edit')
         : 'edit';
-    const ok = await assertUserDocumentAccess(documentId, userId, pool, requiredAccess);
-    if (!ok) return res.status(403).json({ success: false, error: 'Access denied', message: 'Access denied' });
+    const isWithdrawTransition = !notesOnly && (
+      requiredAccess === 'delete' ||
+      (isStatusChangingCheck && requestedStatusLowerCheck === 'draft')
+    );
+    if (isWithdrawTransition && existingDoc) {
+      const withdrawOrder = await enforceDeleteOrWithdrawOrder({
+        user: req.user,
+        entityKind: 'document',
+        mode: 'withdraw',
+        currentStatus: existingDoc.status,
+        nextStatus: requestedStatus,
+        isStatusAllowed: isStatusTransitionAllowed,
+        transitionBlockedMessage: transitionDeniedMessage(existingDoc.status, requestedStatus),
+        checkOwnership: () => assertUserDocumentAccess(documentId, userId, pool, 'delete'),
+      });
+      if (!withdrawOrder.allowed) {
+        return res.status(403).json({ success: false, error: withdrawOrder.message, message: withdrawOrder.message });
+      }
+    } else {
+      const ok = await assertUserDocumentAccess(documentId, userId, pool, requiredAccess);
+      if (!ok) return res.status(403).json({ success: false, error: 'Access denied', message: 'Access denied' });
+    }
 
     // Finished items are locked on the server too (client: locked in the front AND in the back).
     const lockReason = lockViolation(existingDoc?.status, req.body);
@@ -2211,23 +2244,22 @@ app.delete('/api/remove_document/:documentId', authenticateToken, async (req: Re
     const { documentId } = req.params;
     const userId = req.user?.userId || req.user?.id;
 
-    const isAuthorized = await assertUserDocumentAccess(documentId, userId, pool, 'delete');
-    if (!isAuthorized) {
-      return res.status(403).json({ success: false, error: 'Access denied to delete document' });
-    }
-
     const [docs] = await pool.execute('SELECT organization_id, title, status FROM documents WHERE document_id = ?', [documentId]);
     if (!docs || docs.length === 0) {
       return res.status(404).json({ success: false, error: 'Document not found' });
     }
 
     const doc = docs[0];
-    if (!userHasPermission(req.user, 'documents.delete')) {
-      return res.status(403).json({ error: 'Forbidden: Missing documents.delete permission' });
-    }
-    // State rule (same as the UI Delete button): only draft-like items can be deleted.
-    if (!canDeleteInStatus(doc.status)) {
-      return res.status(403).json({ success: false, error: `Not allowed: a document in "${doc.status}" status cannot be deleted.` });
+    // Order: 1) Non-published? 2) Ownership? 3) Permission (documents.delete)?
+    const deleteOrder = await enforceDeleteOrWithdrawOrder({
+      user: req.user,
+      entityKind: 'document',
+      mode: 'delete',
+      currentStatus: doc.status,
+      checkOwnership: () => assertUserDocumentAccess(documentId, userId, pool, 'delete'),
+    });
+    if (!deleteOrder.allowed) {
+      return res.status(403).json({ success: false, error: deleteOrder.message, message: deleteOrder.message });
     }
 
     // "Delete" only archives: the item leaves the Draft/In Progress lists and shows in the Archived tab.

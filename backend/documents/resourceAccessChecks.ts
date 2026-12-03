@@ -53,9 +53,10 @@ export function isConsultantVisibleStatus(status: unknown): boolean {
 }
 
 /** Loads the active RBAC role keys of a user (union of every non-expired grant). */
-async function loadActiveRoleKeys(userId: number | null | undefined): Promise<string[]> {
+async function loadActiveRoleKeys(userId: number | null | undefined, dbPool?: DatabaseExecutor | null): Promise<string[]> {
   if (!userId) return [];
-  const { rows: activeGrants } = await databasePool.raw.query(
+  const rawPool = (dbPool as { raw?: { query: typeof databasePool.raw.query } } | null | undefined)?.raw || databasePool.raw;
+  const { rows: activeGrants } = await rawPool.query(
     `SELECT DISTINCT r.role_key FROM user_roles ur
      JOIN roles r ON r.id = ur.role_id
      WHERE ur.user_id = $1 AND (ur.expires_at IS NULL OR ur.expires_at > NOW())`,
@@ -107,18 +108,19 @@ export async function assertUserDocumentAccess(
   if (docRows.length === 0) return false;
 
   const user: Partial<AccessUserRow> = userRows[0] || {};
-  // RBAC reads use the raw pg pool (they do not need to be part of the caller's transaction).
-  const access = await getEffectiveAccessCached(databasePool.raw, {
+  // RBAC reads use the caller's raw pg pool if provided, otherwise the shared pool.
+  const rawPool = (db as { raw?: typeof databasePool.raw } | null | undefined)?.raw || databasePool.raw;
+  const access = await getEffectiveAccessCached(rawPool, {
     ...user,
     _preloadedAccessRow: userRows[0] ? user : undefined,
   });
-  if (access.isSuperAdmin) return true;
+  if (access.isSuperAdmin && requiredAction !== "delete") return true;
   // NOTE: the legacy admin bypass lives AFTER the scoped-role branches below, so a
   // Temporary View / Consultant user with legacy users.role = 'admin' is still restricted.
 
   // Scoped roles are checked before the legacy admin bypass below, so a scoped user
   // with legacy users.role = 'admin' is still restricted (role-union bypass).
-  const activeRoleKeys = Array.isArray(access.roleKeys) ? access.roleKeys : await loadActiveRoleKeys(userId);
+  const activeRoleKeys = Array.isArray(access.roleKeys) ? access.roleKeys : await loadActiveRoleKeys(userId, db);
 
   // Never cross organizations. Tech Support is the deliberate exception: it is a
   // cross-org read-only support role, so its holders skip only this org gate
@@ -172,22 +174,22 @@ export async function assertUserDocumentAccess(
     return isListedInWorkflow(docRows[0]?.approvers ?? "{}", userId, user.email ?? null);
   }
 
+  const isCreator = String(docRows[0].created_by) === String(userId);
+  // Deleting / withdrawing requires strict ownership (no admin role bypass).
+  if (requiredAction === "delete") {
+    return isCreator;
+  }
+
   // Legacy admin bypass: only reached when the user holds no scoped role above.
   if (user.role === "admin") return true;
 
-  const isCreator = String(docRows[0].created_by) === String(userId);
   const hasActivePerm = docRows.some((row) => row.perm_status === "active");
   const userPerms = docRows.filter((row) => row.perm_status === "active").map((row) => row.permission_type);
 
-  // Deleting needs to be the author (creator or an active author grant), an admin, or a super admin.
-  // Legacy admins already returned true above; here the RBAC grants are honored too.
+  // Obsoleting honors creator, org_admin, and active non-tech-support roles.
   if (requiredAction === "obsolete") {
     if (activeRoleKeys.includes("super_admin") || activeRoleKeys.includes("org_admin") || isCreator) return true;
     return !activeRoleKeys.includes("tech_support");
-  }
-
-  if (requiredAction === "delete") {
-    return isCreator;
   }
 
   if (requiredAction === "author_only") {
@@ -247,14 +249,14 @@ export async function assertUserTemplateAccess(
     [[userRows], [templateRows], templateRoleKeys] = await Promise.all([
       db.execute<TplUserRow[]>(userSql, [userId]),
       db.execute<TplRow[]>(tplSql, [templateId]),
-      loadActiveRoleKeys(userId),
+      loadActiveRoleKeys(userId, db),
     ]);
   } else {
     [userRows] = await db.execute<TplUserRow[]>(userSql, [userId]);
     if (userRows.length === 0) return false;
     [[templateRows], templateRoleKeys] = await Promise.all([
       db.execute<TplRow[]>(tplSql, [templateId]),
-      loadActiveRoleKeys(userId),
+      loadActiveRoleKeys(userId, db),
     ]);
   }
 

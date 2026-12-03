@@ -6,6 +6,7 @@ import type { DocumentWorkflowApprovers } from '../../Home/components/Dashboard/
 import type { AccountDepartment } from '../../Home/homeTypes';
 import type { TemplateApproverRow, TemplateWorkflowApprovers } from '../../Home/components/Dashboard/Templates/templateTypes';
 import ApproversManager from '../../Home/components/Dashboard/Templates/CreateTemplate/components/ApproversManager';
+import { isEligibleWorkflowCandidate } from '../../../utils/permissions';
 
 const { Option } = Select;
 
@@ -366,7 +367,17 @@ const TemplateApproversTab = ({
 
         {/* Pre-selected Departments and Members Section */}
         {(() => {
-          if (!approvers || approvers.length === 0) {
+          const isDocEntity = Boolean(parsedTemplate?.document_id || reviewerRoleSlug === 'document_reviewer');
+          const docId = parsedTemplate?.document_id || parsedTemplate?.id || null;
+          const entityKind = isDocEntity ? 'document' : 'template';
+          const boundConsultants = isDocEntity && docId
+            ? users.filter((u: any) =>
+                (Boolean(u.is_consultant) || String(u.rbac_role_key || u.role || '').toLowerCase() === 'consultant') &&
+                isEligibleWorkflowCandidate(u, 'document', docId)
+              )
+            : [];
+
+          if ((!approvers || approvers.length === 0) && boundConsultants.length === 0) {
             return (
               <div style={{ marginTop: 24 }}>
                 <Typography.Text type="secondary" italic>No required departments configured for this template.</Typography.Text>
@@ -377,18 +388,48 @@ const TemplateApproversTab = ({
           return (
             <div id="department-members-section" style={{ marginTop: 24 }}>
               <Divider />
-              <Typography.Title level={5} style={{ marginBottom: 16 }}>
-                🏢 Pre-selected Department Members
-              </Typography.Title>
-              <Typography.Text type="secondary" style={{ display: 'block', marginBottom: 16 }}>
-                Choose members from the departments configured in this template using the dropdown of each department.
-              </Typography.Text>
+              {boundConsultants.length > 0 && (
+                <Card
+                  size="small"
+                  title={<span style={{ fontWeight: '600' }}>Admin-Bound Consultants (This Document Only)</span>}
+                  style={{ marginBottom: 16, backgroundColor: '#fbfbfb' }}
+                >
+                  <Select
+                    mode="multiple"
+                    style={{ width: '100%' }}
+                    placeholder="Select bound consultant..."
+                    disabled={!canEdit}
+                    value={boundConsultants.filter(m => isUserSelected(m.id)).map(m => m.id as string | number)}
+                    options={boundConsultants.map(m => ({ value: m.id as string | number, label: `${m.first_name || ''} ${m.last_name || ''} (${m.email || ''})`.trim() }))}
+                    optionFilterProp="label"
+                    onSelect={(id: string | number) => {
+                      const member = boundConsultants.find(m => String(m.id) === String(id));
+                      if (member && !isUserSelected(member.id)) handleUserToggle({ ...member, selectedDepartment: member.department || '' });
+                    }}
+                    onDeselect={(id: string | number) => {
+                      const member = boundConsultants.find(m => String(m.id) === String(id));
+                      if (member && isUserSelected(member.id)) handleUserToggle({ ...member, selectedDepartment: member.department || '' });
+                    }}
+                  />
+                </Card>
+              )}
+              {approvers && approvers.length > 0 && (
+                <>
+                  <Typography.Title level={5} style={{ marginBottom: 16 }}>
+                    🏢 Pre-selected Department Members
+                  </Typography.Title>
+                  <Typography.Text type="secondary" style={{ display: 'block', marginBottom: 16 }}>
+                    Choose members from the departments configured in this template using the dropdown of each department.
+                  </Typography.Text>
+                </>
+              )}
 
-              {approvers.map((approver, idx) => {
+              {(approvers || []).map((approver, idx) => {
                 const deptInfo = Array.isArray(departments) ? departments.find(d => d.name && approver.department && d.name.trim().toLowerCase() === approver.department.trim().toLowerCase()) : null;
                 const managerId = deptInfo ? deptInfo.manager : null;
                 const deptUsers = users.filter(u => 
-                  u.status === 'active' && 
+                  u.status === 'active' &&
+                  isEligibleWorkflowCandidate(u, entityKind, docId) &&
                   (
                     (u.department && approver.department && u.department.trim().toLowerCase() === approver.department.trim().toLowerCase()) || 
                     (managerId && (String(u.id) === String(managerId) || String(u.userId) === String(managerId)))

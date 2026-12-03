@@ -113,6 +113,12 @@ describe("per-ID invitation & Same Dept permission checks", () => {
       permissions: ["documents.delete", "templates.delete_draft"],
     };
 
+    const authorOwnerWithDocDelete = {
+      id: 22,
+      role: "author",
+      permissions: ["documents.delete"],
+    };
+
     const draftDoc = { created_by: 22, status: "draft" };
     const inReviewDoc = { created_by: 22, status: "pending_review" };
     const publishedDoc = { created_by: 22, status: "published" };
@@ -120,9 +126,14 @@ describe("per-ID invitation & Same Dept permission checks", () => {
     expect(canDeleteOrPullBackEntity(ownerWithPerm, "document", draftDoc)).toBe(true);
     expect(canDeleteOrPullBackEntity(ownerWithPerm, "document", inReviewDoc)).toBe(true);
     expect(canDeleteOrPullBackEntity(ownerWithPerm, "document", publishedDoc)).toBe(false);
+    // Author owner can delete/withdraw own non-published Document, but NOT Template (Admin only)
+    expect(canDeleteOrPullBackEntity(authorOwnerWithDocDelete, "document", draftDoc)).toBe(true);
+    expect(canDeleteOrPullBackEntity(authorOwnerWithDocDelete, "template", { created_by: 22, status: "draft" })).toBe(false);
     // Admin who does NOT own the record cannot delete/withdraw
     expect(canDeleteOrPullBackEntity(adminNotOwnerWithPerm, "document", draftDoc)).toBe(false);
     expect(canDeleteOrPullBackEntity(adminNotOwnerWithPerm, "template", { created_by: 22, status: "draft" })).toBe(false);
+    // Admin who DOES own the record can delete/withdraw non-published Template
+    expect(canDeleteOrPullBackEntity({ ...adminNotOwnerWithPerm, id: 22 }, "template", { created_by: 22, status: "draft" })).toBe(true);
   });
 
   it("filters Auditors out of reviewer/approver dropdowns and scopes Consultants to their Admin-bound document", () => {

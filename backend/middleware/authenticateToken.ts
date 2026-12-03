@@ -157,6 +157,34 @@ export const evaluateDynamicRoutePermission = (
   return null;
 };
 
+const isOrderedDeleteOrWithdrawHttpRequest = (req: Request, activeRoleKeys?: string[]): boolean => {
+  // Never defer for scoped external roles or students: they may never delete or withdraw.
+  if (Array.isArray(activeRoleKeys) && activeRoleKeys.some((k) => ["temporary_view", "consultant", "student"].includes(k))) {
+    return false;
+  }
+  const path = req.path;
+  if (req.method === "DELETE" && /^\/api\/(?:remove_document|remove_template)\/[^/]+\/?$/i.test(path)) {
+    return true;
+  }
+  if (req.method !== "PUT") return false;
+  const targetStatus = typeof req.body?.status === "string" ? req.body.status.trim().toLowerCase() : "";
+  if (targetStatus !== "draft" && targetStatus !== "archive_draft") return false;
+  if (
+    /^\/api\/documents\/[^/]+\/(?:status|workflow-status)\/?$/i.test(path) ||
+    /^\/api\/update-document-status\/[^/]+\/?$/i.test(path) ||
+    /^\/api\/templates\/[^/]+\/status\/?$/i.test(path)
+  ) {
+    return true;
+  }
+  if (/^\/api\/(?:update_document|update_template)\/[^/]+\/?$/i.test(path)) {
+    const body = req.body && typeof req.body === "object" ? req.body : null;
+    if (!body) return false;
+    const definedKeys = Object.keys(body).filter((k) => body[k] !== undefined);
+    return definedKeys.length === 1 && definedKeys[0] === "status";
+  }
+  return false;
+};
+
 export const authenticateToken = async (req: Request, res: Response, next: NextFunction) => {
   const authHeader = req.headers["authorization"];
   const token = authHeader && authHeader.split(" ")[1];
@@ -265,7 +293,8 @@ export const authenticateToken = async (req: Request, res: Response, next: NextF
       !isRbacSelfRead &&
       !requiredPermission.openToAnyUser &&
       !authenticatedUser.isSuperAdmin &&
-      !hasRoutePermission
+      !hasRoutePermission &&
+      !isOrderedDeleteOrWithdrawHttpRequest(req, authenticatedUser.activeRoleKeys)
     ) {
       return res.status(403).json({
         error: "Access denied: permission required",

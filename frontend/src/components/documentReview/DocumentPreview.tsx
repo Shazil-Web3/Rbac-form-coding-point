@@ -792,6 +792,7 @@ const DocumentPreview = ({
           handleAddTemplateApprover={handleAddDocumentApprover}
           handleRemoveTemplateApprover={handleRemoveDocumentApprover}
           entityLabel="Document"
+          documentId={parsedTemplate?.document_id || parsedTemplate?.id || null}
           reviewerRoleSlug="document_reviewer"
           approverRoleSlug="document_approver"
           onSubmit={() => guardDirectApproval(

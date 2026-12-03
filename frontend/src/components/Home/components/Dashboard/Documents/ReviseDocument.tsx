@@ -1887,7 +1887,9 @@ const ReviseDocument = ({ fetchUserData, document, user, users, templates, depar
                     if (approverType === 'review') {
                       return u.status !== 'inactive';
                     } else {
-                      const isApprover = u.template_approver === 'yes' || u.role === 'admin' || u.role === 'approver' || u.role === 'superadmin';
+                      const rk = String((u as { rbac_role_key?: string | null; role?: string | null }).rbac_role_key || u.role || '').toLowerCase();
+                      const isBoundConsultant = Boolean((u as { is_consultant?: boolean }).is_consultant) || rk === 'consultant';
+                      const isApprover = u.template_approver === 'yes' || u.role === 'admin' || u.role === 'approver' || u.role === 'superadmin' || isBoundConsultant;
                       const hasDesignated = users.some(user => user.template_approver === 'yes' || user.role === 'approver');
                       return hasDesignated ? isApprover : u.status !== 'inactive';
                     }

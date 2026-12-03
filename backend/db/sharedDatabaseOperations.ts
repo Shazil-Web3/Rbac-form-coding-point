@@ -286,22 +286,15 @@ export const dbOps = {
       approverParams.push(`%"email":"${userEmail}"%`);
     }
 
-    if (isAdmin && orgId) {
+    if (orgId) {
+      // All internal users (non-student, non-Auditor, non-Consultant) receive every row of their
+      // organization across all stages so Hub "View all" counts match Admin without filtering by
+      // department, assignment, or invitation.
       query += ` WHERE (d.organization_id = ? OR d.created_by = ? OR EXISTS (
         SELECT 1 FROM documentpermissions dp
         WHERE dp.document_id = d.document_id AND dp.user_id = ? AND dp.status = 'active'
       ) ${approversClause})`;
       params = [userId, orgId, userId, userId, ...approverParams];
-    } else if (['review_approval', 'view_only', 'people_manager'].some((key) => scopedKeys.includes(key)) && orgId) {
-      // Client (video of 2026-11-18): a Reviewer / Approver (and a View Only user) must also see the PUBLISHED documents of the
-      // organization (the Published tab was empty for them). Everything else (In Progress, Archived) stays limited to the documents
-      // they created or are invited to.
-      query += ` WHERE (d.created_by = ? OR EXISTS (
-        SELECT 1 FROM documentpermissions dp
-        WHERE dp.document_id = d.document_id AND dp.user_id = ? AND dp.status = 'active'
-      ) ${approversClause}
-        OR (d.organization_id = ? AND d.status IN ('published', 'active', 'pending_revision')))`;
-      params = [userId, userId, userId, ...approverParams, orgId];
     } else {
       query += ` WHERE (d.created_by = ? OR EXISTS (
         SELECT 1 FROM documentpermissions dp
@@ -326,35 +319,22 @@ export const dbOps = {
 
   async getTemplates(userId: Id, authUser?: Express.Request["user"]) {
     // Auditors, Consultants, Trainers and Students never see Templates
-    // (never list 'sss'). Other roles are unaffected.
-    let seesAllDrafts: boolean;
-    if (authUser?.activeRoleKeys && Array.isArray(authUser.permissions) && String(authUser.id) === String(userId)) {
+    // (never list 'sss'). Internal roles see all org templates in every stage.
+    if (authUser?.activeRoleKeys && String(authUser.id) === String(userId)) {
       if (authUser.activeRoleKeys.some((roleKey) => ['temporary_view', 'consultant', 'trainer', 'student'].includes(roleKey))) {
         return [];
       }
-      const legacyRole = String(authUser.legacyRole || authUser.role || '').toLowerCase();
-      seesAllDrafts = legacyRole === 'admin' || authUser.permissions.some((perm) =>
-        perm === 'templates.create' || perm === 'templates.delete_draft' || perm === 'templates.manage'
-      );
     } else {
-      const [{ rows: rolePermRows }, [legacyRoleRows]]: any = await Promise.all([
-        pool.raw.query(
-          `SELECT r.role_key, p.permission_key
-           FROM user_roles ur
-           JOIN roles r ON r.id = ur.role_id
-           LEFT JOIN role_permissions rp ON rp.role_id = r.id
-           LEFT JOIN permissions p ON p.id = rp.permission_id
-             AND p.permission_key IN ('templates.create', 'templates.delete_draft', 'templates.manage')
-           WHERE ur.user_id = $1 AND (ur.expires_at IS NULL OR ur.expires_at > NOW())`,
-          [userId]
-        ),
-        pool.execute('SELECT role FROM users WHERE id = ?', [userId])
-      ]);
-      if (rolePermRows.some((row: any) => ['temporary_view', 'consultant', 'trainer', 'student'].includes(row.role_key))) {
+      const { rows: tplRoleRows }: any = await pool.raw.query(
+        `SELECT DISTINCT r.role_key
+         FROM user_roles ur
+         JOIN roles r ON r.id = ur.role_id
+         WHERE ur.user_id = $1 AND (ur.expires_at IS NULL OR ur.expires_at > NOW())`,
+        [userId]
+      );
+      if (tplRoleRows.some((row: any) => ['temporary_view', 'consultant', 'trainer', 'student'].includes(row.role_key))) {
         return [];
       }
-      const legacyRole = String(legacyRoleRows[0]?.role || '').toLowerCase();
-      seesAllDrafts = legacyRole === 'admin' || rolePermRows.some((row: any) => Boolean(row.permission_key));
     }
     const [templates] = await pool.execute(
       `SELECT t.id, t.organization_id, t.name, t.description, t.category_id, t.created_by,
@@ -366,9 +346,8 @@ export const dbOps = {
        FROM templates t 
        JOIN users u ON t.organization_id = u.organization_id 
        LEFT JOIN users u2 ON t.created_by = u2.id
-       WHERE u.id = ?
-         AND (? = 1 OR LOWER(COALESCE(t.status, '')) NOT IN ('draft', 'archive_draft') OR t.created_by = u.id)`,
-      [userId, seesAllDrafts ? 1 : 0]
+       WHERE u.id = ?`,
+      [userId]
     );
 
     return templates.map((template: any) => {

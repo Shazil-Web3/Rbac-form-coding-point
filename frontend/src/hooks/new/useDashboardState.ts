@@ -951,7 +951,7 @@ export default function useDashboardState(
   // Counters must describe the same rows as the list. With "View all" on the list shows rows the user is not
   // involved in, so the counters stop requiring involvement too (never for Auditors: they stay bound to Published).
   const countsAsVisible = (item: DashboardItem, type: 'template' | 'document') =>
-    (viewAllReadOnly && getActiveRbacKey(user) !== 'temporary_view') || isUserInvolved(item, type);
+    (viewAllReadOnly && !['temporary_view', 'consultant'].includes(getActiveRbacKey(user))) || isUserInvolved(item, type);
 
   const getFilteredCountForScope = (list: DashboardItem[], type: 'template' | 'document') => {
     return list

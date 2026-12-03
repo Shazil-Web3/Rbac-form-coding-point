@@ -1,7 +1,85 @@
 import { userHasPermission } from "./accessControl";
+import { canDeleteInStatus } from "../documents/workflowTransitionGuard";
 import type { AccessAction } from "../types/approvalWorkflow";
 
 export type WorkflowEntityKind = "document" | "template";
+
+export function isPublishedOrImmutableStatus(status: unknown): boolean {
+  return ["published", "active", "archived", "old"].includes(String(status || "").trim().toLowerCase());
+}
+
+/**
+ * Enforces the required Delete / Withdraw order for internal users:
+ *   1) Non-published?
+ *   2) Ownership (owner/author only; no admin role bypass)?
+ *   3) Permission (Admin + Author for Document, Admin only for Template)?
+ */
+export async function enforceDeleteOrWithdrawOrder({
+  user,
+  entityKind,
+  mode,
+  currentStatus,
+  nextStatus,
+  isStatusAllowed,
+  transitionBlockedMessage,
+  checkOwnership,
+}: {
+  user: Parameters<typeof userHasPermission>[0];
+  entityKind: WorkflowEntityKind;
+  mode: "delete" | "withdraw";
+  currentStatus: unknown;
+  nextStatus?: unknown;
+  isStatusAllowed?: (from: unknown, to: unknown) => boolean;
+  transitionBlockedMessage?: string;
+  checkOwnership: () => Promise<boolean>;
+}): Promise<{ allowed: boolean; status: 403; message: string }> {
+  const permKey = entityKind === "template" ? "templates.delete_draft" : "documents.delete";
+  const label = entityKind === "template" ? "template" : "document";
+
+  if (mode === "delete") {
+    if (!canDeleteInStatus(currentStatus)) {
+      return {
+        allowed: false,
+        status: 403,
+        message: `Not allowed: a ${label} in "${String(currentStatus || "").trim() || "unknown"}" status cannot be deleted.`,
+      };
+    }
+  } else {
+    if (isPublishedOrImmutableStatus(currentStatus)) {
+      return {
+        allowed: false,
+        status: 403,
+        message: `Not allowed: a ${label} in "${String(currentStatus || "").trim()}" status cannot be withdrawn.`,
+      };
+    }
+    if (nextStatus !== undefined && isStatusAllowed && !isStatusAllowed(currentStatus, nextStatus)) {
+      return {
+        allowed: false,
+        status: 403,
+        message: transitionBlockedMessage || `Not allowed: cannot withdraw ${label} in "${String(currentStatus)}" status.`,
+      };
+    }
+  }
+
+  const isOwner = await checkOwnership();
+  if (!isOwner) {
+    return {
+      allowed: false,
+      status: 403,
+      message: `Access denied: only the ${label} owner can ${mode === "delete" ? "delete" : "withdraw"} it.`,
+    };
+  }
+
+  if (!userHasPermission(user, permKey)) {
+    return {
+      allowed: false,
+      status: 403,
+      message: `Forbidden: Missing ${permKey} permission`,
+    };
+  }
+
+  return { allowed: true, status: 403, message: "" };
+}
 
 const PULL_BACK_TO_DRAFT_FROM = new Set([
   "pending_review",

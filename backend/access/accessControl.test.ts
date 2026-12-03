@@ -13,7 +13,8 @@ import {
 import { classifySocketEvent } from "../collaboration";
 import { BUILTIN_PERMISSIONS } from "../rbac/rbacCatalog";
 import { evaluateDynamicRoutePermission } from "../middleware/authenticateToken";
-import { checkStatusTransitionPermission } from "./statusTransitionPermissions";
+import { checkStatusTransitionPermission, enforceDeleteOrWithdrawOrder } from "./statusTransitionPermissions";
+import { assertUserDocumentAccess } from "../documents/resourceAccessChecks";
 
 test('permission checks honor exact grants and feature-level manage grants', () => {
   assert.equal(canAccess(['documents.create'], 'documents', 'create'), true);
@@ -386,4 +387,134 @@ test('every lifecycle endpoint denies (403) when its matrix permission is missin
     assert.equal(isAllowed(method, path, [], body), false, `${method} ${path} must deny (403) without ${perm}`);
     assert.equal(isAllowed(method, path, [perm], body), true, `${method} ${path} must allow with ${perm}`);
   }
+});
+
+test('delete and withdraw enforce order: 1) Non-published -> 2) Ownership -> 3) Permission', async () => {
+  // 1) Published doc fails non-published check BEFORE ownership or global documents.delete permission
+  let ownershipCalledForPublished = false;
+  const pubRes = await enforceDeleteOrWithdrawOrder({
+    user: { isSuperAdmin: false, permissions: [] }, // even without documents.delete!
+    entityKind: 'document',
+    mode: 'delete',
+    currentStatus: 'published',
+    checkOwnership: async () => {
+      ownershipCalledForPublished = true;
+      return false;
+    },
+  });
+  assert.equal(pubRes.allowed, false);
+  assert.equal(ownershipCalledForPublished, false);
+  assert.match(pubRes.message, /published.*cannot be deleted/i);
+
+  // Published withdraw also stops at step 1 before ownership or permission
+  let withdrawOwnershipCalled = false;
+  const pubWithdraw = await enforceDeleteOrWithdrawOrder({
+    user: { isSuperAdmin: false, permissions: [] },
+    entityKind: 'document',
+    mode: 'withdraw',
+    currentStatus: 'published',
+    nextStatus: 'draft',
+    checkOwnership: async () => {
+      withdrawOwnershipCalled = true;
+      return false;
+    },
+  });
+  assert.equal(pubWithdraw.allowed, false);
+  assert.equal(withdrawOwnershipCalled, false);
+  assert.match(pubWithdraw.message, /published.*cannot be withdrawn/i);
+
+  // 2) Non-owner fails ownership check BEFORE permission check (even with Admin + delete perms)
+  const nonOwnerRes = await enforceDeleteOrWithdrawOrder({
+    user: { isSuperAdmin: false, permissions: ['documents.delete'] },
+    entityKind: 'document',
+    mode: 'delete',
+    currentStatus: 'draft',
+    checkOwnership: async () => false,
+  });
+  assert.equal(nonOwnerRes.allowed, false);
+  assert.match(nonOwnerRes.message, /only the document owner/i);
+
+  // 3) Owner + non-published checks permission: Author + Doc passes; Author + Template fails; Admin + Template passes
+  const authorPerms = BUILTIN_PERMISSIONS.author.map(([f, a]) => `${f}.${a}`);
+  const adminPerms = BUILTIN_PERMISSIONS.org_admin.map(([f, a]) => `${f}.${a}`);
+
+  const authorDocDelete = await enforceDeleteOrWithdrawOrder({
+    user: { isSuperAdmin: false, permissions: authorPerms },
+    entityKind: 'document',
+    mode: 'delete',
+    currentStatus: 'draft',
+    checkOwnership: async () => true,
+  });
+  assert.equal(authorDocDelete.allowed, true);
+
+  const authorDocWithdraw = await enforceDeleteOrWithdrawOrder({
+    user: { isSuperAdmin: false, permissions: authorPerms },
+    entityKind: 'document',
+    mode: 'withdraw',
+    currentStatus: 'pending_review',
+    nextStatus: 'draft',
+    checkOwnership: async () => true,
+  });
+  assert.equal(authorDocWithdraw.allowed, true);
+
+  const authorTplDelete = await enforceDeleteOrWithdrawOrder({
+    user: { isSuperAdmin: false, permissions: authorPerms },
+    entityKind: 'template',
+    mode: 'delete',
+    currentStatus: 'draft',
+    checkOwnership: async () => true,
+  });
+  assert.equal(authorTplDelete.allowed, false);
+  assert.match(authorTplDelete.message, /templates\.delete_draft/);
+
+  const adminTplDelete = await enforceDeleteOrWithdrawOrder({
+    user: { isSuperAdmin: false, permissions: adminPerms },
+    entityKind: 'template',
+    mode: 'delete',
+    currentStatus: 'draft',
+    checkOwnership: async () => true,
+  });
+  assert.equal(adminTplDelete.allowed, true);
+});
+
+test('assertUserDocumentAccess(delete) enforces strict ownership even when user.role is admin', async () => {
+  clearEffectiveAccessCache();
+  const mockDb = {
+    raw: {
+      async query(sql: string) {
+        if (sql.includes('COUNT(*)')) return { rows: [{ n: 0 }] };
+        if (sql.includes('user_roles ur')) {
+          return { rows: [{ role_key: 'org_admin', name: 'Admin', permission_key: 'documents.delete', expires_at: null }] };
+        }
+        return { rows: [] };
+      },
+    },
+    async execute(sql: string) {
+      if (sql.includes('FROM documents')) {
+        return [[{
+          document_id: 'doc-1',
+          created_by: 42,
+          organization_id: 1,
+          approvers: '{}',
+          status: 'draft',
+          department: null,
+          permission_type: null,
+          perm_status: null,
+        }]];
+      }
+      return [[{
+        id: 1,
+        role: 'admin',
+        email: 'admin@example.com',
+        organization_id: 1,
+        status: 'active',
+        token_version: 1,
+      }]];
+    },
+  } as any;
+
+  // Admin who does not own the doc cannot delete it even if legacy role is admin
+  const nonOwnerAdminAllowed = await assertUserDocumentAccess('doc-1', 1, mockDb, 'delete');
+  assert.equal(nonOwnerAdminAllowed, false);
+  clearEffectiveAccessCache();
 });

@@ -16,6 +16,7 @@ import {
 } from 'antd';
 import moment from 'moment';
 import type { ApproverCandidate, SelectedApprovers } from '../../../../../new/tailwind/UnifiedApproversModal';
+import { isEligibleWorkflowCandidate } from '../../../../../../utils/permissions';
 
 const { Text } = Typography;
 const { Option } = Select;
@@ -135,6 +136,7 @@ const TemplateApproversModal = ({
                   const currentArray = (approverType === 'review' ? templateApprovers?.reviewers : templateApprovers?.approvers) || [];
                   const alreadyAdded = currentArray.some(approver => String(approver.userId || approver.id) === String(user.id || user.userId));
                   if (alreadyAdded) return false;
+                  if (!isEligibleWorkflowCandidate(user, 'template', null)) return false;
                   if (approverType === 'review') {
                     return user.status !== 'inactive';
                   } else {

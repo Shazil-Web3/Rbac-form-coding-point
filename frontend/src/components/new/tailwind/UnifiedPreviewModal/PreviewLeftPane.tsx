@@ -120,7 +120,8 @@ function ActionButton({ stage, item, isDocument, onEdit, onAction, isAuthor, isR
       }
       return canView ? viewOnlyButton() : null;
     }
-    if (!isAuthor || !canEdit) {
+    const canEditDraft = canEdit && (isAuthor || isAdminActor(currentUser));
+    if (!canEditDraft) {
       return canView ? viewOnlyButton() : (
         <button
           disabled
@@ -159,10 +160,10 @@ function ActionButton({ stage, item, isDocument, onEdit, onAction, isAuthor, isR
     }
     if (statusLower === 'approved') {
       const canPublish = isAdminActor(currentUser) && canApprove;
-      if ((isAuthor && canPublish) || canDeleteOrPullBack) {
+      if (canPublish || canDeleteOrPullBack) {
         return (
           <div className="space-y-2 w-full">
-            {isAuthor && canPublish && (
+            {canPublish && (
             <button
               onClick={() => onAction('publish', item.id, item.itemType)}
               className="w-full bg-emerald-600 hover:bg-emerald-700 text-white font-bold h-11 px-6 rounded-xl flex items-center justify-center gap-2 transition-colors shadow-sm text-sm"
@@ -351,7 +352,7 @@ interface PreviewLeftPaneProps {
 
 export default function PreviewLeftPane({ item, stage, onEdit, onAction, onProgressChange, isReviewerOrApprover }: PreviewLeftPaneProps) {
   const { user } = useAuth();
-  const isAuthor = user ? (Number(item.created_by) === Number(user.id) || isAdminActor(user)) : false;
+  const isAuthor = user ? Number(item.created_by) === Number(user.id) : false;
 
   const isDocument = item.itemType !== 'template';
   formatId(item.id, item.itemType);

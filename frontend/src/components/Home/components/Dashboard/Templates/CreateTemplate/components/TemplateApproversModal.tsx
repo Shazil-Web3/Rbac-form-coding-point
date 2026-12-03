@@ -3,6 +3,7 @@ import { Modal, Row, Col, Card, Radio, Alert, DatePicker, Select, Table, Button,
 import { ExclamationCircleOutlined, CheckCircleOutlined } from '@ant-design/icons';
 import moment from 'moment';
 import type { ApproverCandidate, SelectedApprovers } from '../../../../../../new/tailwind/UnifiedApproversModal';
+import { isEligibleWorkflowCandidate } from '../../../../../../../utils/permissions';
 
 const { Option } = Select;
 
@@ -19,6 +20,7 @@ interface TemplateApproversModalProps {
   users: ApproverCandidate[];
   onSubmit: () => void;
   entityLabel?: string;
+  documentId?: string | number | null;
   reviewerRoleSlug?: string;
   approverRoleSlug?: string;
 }
@@ -36,6 +38,7 @@ const TemplateApproversModal = ({
   handleRemoveTemplateApprover, 
   onSubmit,
   entityLabel = 'Template',
+  documentId = null,
   reviewerRoleSlug = 'template_reviewer',
   approverRoleSlug = 'template_approver'
 }: TemplateApproversModalProps) => {
@@ -185,15 +188,22 @@ const TemplateApproversModal = ({
                 .filter(user => {
                   const alreadyAdded = currentArray.some(approver => String(approver.userId || approver.id) === String(user.id || user.userId));
                   if (alreadyAdded) return false;
+
+                  const isTpl = entity.toLowerCase() === 'template';
+                  if (!isEligibleWorkflowCandidate(user, isTpl ? 'template' : 'document', documentId)) {
+                    return false;
+                  }
                   
                   if (approverType === 'review') {
                     return user.status !== 'inactive';
                   } else {
-                    const roleKey = String((user as { accessLevel?: { key?: string } })?.accessLevel?.key || user.role || '').toLowerCase();
+                    const roleKey = String((user as { rbac_role_key?: string | null; accessLevel?: { key?: string } })?.rbac_role_key || (user as { accessLevel?: { key?: string } })?.accessLevel?.key || user.role || '').toLowerCase();
+                    const isBoundDocConsultant = !isTpl && Boolean(documentId) && (Boolean((user as { is_consultant?: boolean }).is_consultant) || roleKey === 'consultant');
                     const perms = (user as { permissions?: string[] })?.permissions;
                     const hasApprovePerm = Array.isArray(perms) && (perms.includes('templates.approve') || perms.includes('documents.approve'));
                     const isApprover = user.template_approver === 'yes' ||
                                        hasApprovePerm ||
+                                       isBoundDocConsultant ||
                                        roleKey === 'admin' ||
                                        roleKey === 'org_admin' ||
                                        roleKey === 'approver' ||

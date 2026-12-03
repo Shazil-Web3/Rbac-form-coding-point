@@ -251,12 +251,16 @@ export const canDeleteOrPullBackEntity = (
   entityType: LifecycleEntity | boolean,
   item?: ItemAccessSubject | null
 ): boolean => {
+  if (!user) return false;
   const isTpl = entityType === true || entityType === "template";
-  if (!hasPermission(user, isTpl ? "templates.delete_draft" : "documents.delete")) return false;
-  if (!item) return true;
+  const perm = isTpl ? "templates.delete_draft" : "documents.delete";
+  if (!item) return hasPermission(user, perm);
+  // Check order: 1) Non-published -> 2) Ownership -> 3) Permission (Admin + Author for Doc, Admin only for Template).
   const statusLower = String(item.status || "").trim().toLowerCase();
   if (statusLower === "published" || statusLower === "active") return false;
-  return item.created_by !== undefined && item.created_by !== null && String(item.created_by) === String(user?.id);
+  const isOwner = item.created_by !== undefined && item.created_by !== null && String(item.created_by) === String(user.id);
+  if (!isOwner) return false;
+  return hasPermission(user, perm);
 };
 
 export const canObsoleteEntity = (user: AuthUser | null | undefined, entityType: LifecycleEntity | boolean): boolean =>

@@ -42,7 +42,7 @@ export default function ActionMenu({ item, activeTab, onAction, viewAllReadOnly 
   const isOwner = user ? Number(item.created_by) === Number(user.id) : false;
   const isSuper = user?.isSuperAdmin === true;
   const isAdminRole = isAdminActor(user);
-  const isAuthor = user ? (isOwner || isAdminRole) : false;
+  const isAuthor = isOwner;
 
   const canViewRow = canViewEntity(user, isTemplate);
   const canEditRow = canEditEntity(user, isTemplate, item);
@@ -90,22 +90,18 @@ export default function ActionMenu({ item, activeTab, onAction, viewAllReadOnly 
   const viewAllLocked = viewAllReadOnly && !isInvolved;
 
   const canResume = !isAuditor && !isConsultant && !viewAllLocked && (
-    item.status === 'archive_draft' ? canObsoleteRow : canEditRow
-  ) && (isOwner || isAdminRole || isInvolved);
+    item.status === 'archive_draft' ? (canObsoleteRow && isInvolved) : canEditRow
+  );
   const canSeeDelete = !isAuditor && !isConsultant && !viewAllLocked && canDeleteRow;
   const canPullBack = !isAuditor && !isConsultant && !viewAllLocked && canDeleteRow;
 
   const inDraftView = activeTab === 'Draft' || (activeTab === 'In Progress' && isDraftItem);
   const hasDraftActions = inDraftView && (canResume || canSeeDelete || canViewRow);
 
-  const isInProgressAuthorBase = activeTab === 'In Progress' && isAuthor && !isDraftItem;
-  const canPublishApproved = canApproveRow && (isAdminRole || isSuper);
-  const hasInProgressActions = isInProgressAuthorBase && (
-    statusLower === 'archive_reviewed'
-      ? (canObsoleteRow || canPullBack)
-      : statusLower === 'approved'
-        ? (canPublishApproved || canPullBack)
-        : canPullBack
+  const canPublishApproved = statusLower === 'approved' && canApproveRow && (isAdminRole || isSuper);
+  const canSubmitArchiveReviewed = statusLower === 'archive_reviewed' && canObsoleteRow && isInvolved;
+  const hasInProgressActions = activeTab === 'In Progress' && !isDraftItem && !viewAllLocked && (
+    canSubmitArchiveReviewed || canPublishApproved || canPullBack
   );
 
   const isReviewStage = statusLower === 'pending_review' || statusLower === 'reviewed' || statusLower === 'pending_archive_review';
@@ -128,10 +124,13 @@ export default function ActionMenu({ item, activeTab, onAction, viewAllReadOnly 
 
   const showArchiveEditDraft = activeTab === 'Archived' && statusLower === 'archive_draft' && canResume;
   const showArchiveSubmitForApproval =
+    !isAuditor &&
+    !isConsultant &&
+    !viewAllLocked &&
     activeTab === 'Archived' &&
     statusLower === 'archive_reviewed' &&
     canObsoleteRow &&
-    (isOwner || isAdminRole || isInvolved);
+    isInvolved;
   const showArchiveRevertToDraft =
     activeTab === 'Archived' &&
     statusLower === 'archive_reviewed' &&

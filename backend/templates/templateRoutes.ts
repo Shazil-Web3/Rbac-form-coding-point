@@ -6,7 +6,7 @@ import type { ServerDependencies } from "../types/serverDependencies";
 import { assertUserTemplateAccess } from "../documents/resourceAccessChecks";
 import { isArchivedStatus, isContentLocked, isNotesOnly, lockViolation, lockedMessage } from "../documents/contentLock";
 import { userHasPermission } from "../access/accessControl";
-import { checkStatusTransitionPermission, requiredResourceActionForTransition } from "../access/statusTransitionPermissions";
+import { checkStatusTransitionPermission, enforceDeleteOrWithdrawOrder, requiredResourceActionForTransition } from "../access/statusTransitionPermissions";
 import { canDeleteInStatus, isStatusTransitionAllowed, transitionDeniedMessage } from "../documents/workflowTransitionGuard";
 import { resetWorkflowState, retireParentTemplatesToArchived } from "../documents/workflowStatusHelpers";
 import { syncItemReferences } from "../references/referenceSync";
@@ -100,7 +100,7 @@ app.get('/api/template-version-notice/:templateId', authenticateToken, async (re
 
 
 //Route Get Templates
-app.get('/api/templates/:userId', authenticateToken, async (req: Request, res: Response) => {
+app.get(['/api/templates', '/api/templates/:userId'], authenticateToken, async (req: Request, res: Response) => {
   try {
     const userId = req.user!.userId;
     const templates = await dbOps.getTemplates(userId, req.user);
@@ -604,12 +604,34 @@ app.put('/api/update_template/:templateId', authenticateToken, async (req: Reque
     );
     const existingTemplate = existingTemplateRows?.[0] || null;
     const requestedStatus = req.body?.status;
+    const requestedStatusLowerCheck = String(requestedStatus ?? '').trim().toLowerCase();
+    const existingStatusLowerCheck = String(existingTemplate?.status ?? '').trim().toLowerCase();
+    const isStatusChangingCheck = Boolean(requestedStatus !== undefined && existingTemplate?.status && existingStatusLowerCheck !== requestedStatusLowerCheck);
     const requiredAccess = requestedStatus !== undefined
       ? requiredResourceActionForTransition(existingTemplate?.status, requestedStatus, 'edit')
       : 'edit';
-    const isAuthorized = await assertUserTemplateAccess(templateId, userId, pool, requiredAccess);
-    if (!isAuthorized) {
-      return res.status(403).json({ success: false, error: 'Access denied', message: 'Access denied' });
+    const isWithdrawTransition =
+      requiredAccess === 'delete' ||
+      (isStatusChangingCheck && requestedStatusLowerCheck === 'draft');
+    if (isWithdrawTransition && existingTemplate) {
+      const withdrawOrder = await enforceDeleteOrWithdrawOrder({
+        user: req.user,
+        entityKind: 'template',
+        mode: 'withdraw',
+        currentStatus: existingTemplate.status,
+        nextStatus: requestedStatus,
+        isStatusAllowed: isStatusTransitionAllowed,
+        transitionBlockedMessage: transitionDeniedMessage(existingTemplate.status, requestedStatus),
+        checkOwnership: () => assertUserTemplateAccess(templateId, userId, pool, 'delete'),
+      });
+      if (!withdrawOrder.allowed) {
+        return res.status(403).json({ success: false, error: withdrawOrder.message, message: withdrawOrder.message });
+      }
+    } else {
+      const isAuthorized = await assertUserTemplateAccess(templateId, userId, pool, requiredAccess);
+      if (!isAuthorized) {
+        return res.status(403).json({ success: false, error: 'Access denied', message: 'Access denied' });
+      }
     }
 
     const lockReason = lockViolation(existingTemplate?.status, req.body);
@@ -1640,22 +1662,21 @@ app.delete('/api/remove_template/:templateId', authenticateToken, async (req: Re
     const { templateId } = req.params;
     const userId = req.user!.userId;
 
-    if (!userHasPermission(req.user, 'templates.delete_draft')) {
-      return res.status(403).json({ error: 'Forbidden: Missing templates.delete_draft permission' });
-    }
-
-    const isAuthorized = await assertUserTemplateAccess(templateId, userId, pool, 'delete');
-    if (!isAuthorized) {
-      return res.status(403).json({ error: 'Access denied to remove template' });
-    }
-
     const [tRows] = await pool.execute('SELECT organization_id, name, version, status FROM templates WHERE id = ?', [templateId]);
     if (!tRows || tRows.length === 0) {
       return res.status(404).json({ error: 'Template not found' });
     }
     const tpl = tRows[0];
-    if (!canDeleteInStatus(tpl.status)) {
-      return res.status(403).json({ error: `Cannot delete a template in status '${tpl.status}'. Pull back to Draft first.` });
+    // Order: 1) Non-published? 2) Ownership? 3) Permission (templates.delete_draft)?
+    const deleteOrder = await enforceDeleteOrWithdrawOrder({
+      user: req.user,
+      entityKind: 'template',
+      mode: 'delete',
+      currentStatus: tpl.status,
+      checkOwnership: () => assertUserTemplateAccess(templateId, userId, pool, 'delete'),
+    });
+    if (!deleteOrder.allowed) {
+      return res.status(403).json({ error: deleteOrder.message, message: deleteOrder.message });
     }
 
     // Soft delete - Update status to 'archived'

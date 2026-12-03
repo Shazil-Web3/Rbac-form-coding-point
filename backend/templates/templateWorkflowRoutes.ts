@@ -7,7 +7,7 @@ import type { NextFunction, Request, Response } from "express";
 import type { ServerDependencies } from "../types/serverDependencies";
 import { assertUserTemplateAccess } from "../documents/resourceAccessChecks";
 import { userHasPermission } from "../access/accessControl";
-import { checkStatusTransitionPermission, requiredResourceActionForTransition } from "../access/statusTransitionPermissions";
+import { checkStatusTransitionPermission, enforceDeleteOrWithdrawOrder, requiredResourceActionForTransition } from "../access/statusTransitionPermissions";
 import { cleanContentForAI } from "./aiContentCleaner";
 import { resetWorkflowState, retireParentTemplatesToArchived, hasOtherApproverBesidesAuthor, isWorkflowApprovalComplete } from "../documents/workflowStatusHelpers";
 import type { StoredWorkflow } from "../types/approvalWorkflow";
@@ -781,26 +781,42 @@ app.put('/api/templates/:id/status', authenticateToken, async (req: Request, res
       return res.status(404).json({ success: false, message: 'Template not found' });
     }
     const currentStatus = guardRows[0].status;
-    if (!isStatusTransitionAllowed(currentStatus, status)) {
-      return res.status(403).json({ success: false, message: transitionDeniedMessage(currentStatus, status) });
-    }
-
-    const permCheck = checkStatusTransitionPermission(req.user, 'template', currentStatus, status);
-    if (!permCheck.allowed) {
-      return res.status(403).json({
-        success: false,
-        message: permCheck.message,
-        error: permCheck.message
-      });
-    }
-
     const requiredAccess = requiredResourceActionForTransition(currentStatus, status, 'edit');
-    const isAuthorized = await assertUserTemplateAccess(id, userId, pool, requiredAccess);
-    if (!isAuthorized) {
-      return res.status(403).json({
-        success: false,
-        message: 'Access denied'
+    if (requiredAccess === 'delete' || String(status).trim().toLowerCase() === 'draft') {
+      const withdrawOrder = await enforceDeleteOrWithdrawOrder({
+        user: req.user,
+        entityKind: 'template',
+        mode: 'withdraw',
+        currentStatus,
+        nextStatus: status,
+        isStatusAllowed: isStatusTransitionAllowed,
+        transitionBlockedMessage: transitionDeniedMessage(currentStatus, status),
+        checkOwnership: () => assertUserTemplateAccess(id, userId, pool, 'delete'),
       });
+      if (!withdrawOrder.allowed) {
+        return res.status(403).json({ success: false, message: withdrawOrder.message, error: withdrawOrder.message });
+      }
+    } else {
+      if (!isStatusTransitionAllowed(currentStatus, status)) {
+        return res.status(403).json({ success: false, message: transitionDeniedMessage(currentStatus, status) });
+      }
+
+      const permCheck = checkStatusTransitionPermission(req.user, 'template', currentStatus, status);
+      if (!permCheck.allowed) {
+        return res.status(403).json({
+          success: false,
+          message: permCheck.message,
+          error: permCheck.message
+        });
+      }
+
+      const isAuthorized = await assertUserTemplateAccess(id, userId, pool, requiredAccess);
+      if (!isAuthorized) {
+        return res.status(403).json({
+          success: false,
+          message: 'Access denied'
+        });
+      }
     }
     // Archive entry is blocked while a live revision of this template exists:
     // archiving the parent under an open draft would orphan it and split the chain.

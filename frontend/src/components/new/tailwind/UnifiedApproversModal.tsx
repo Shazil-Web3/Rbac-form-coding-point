@@ -168,11 +168,13 @@ export default function UnifiedApproversModal({
     if (effectiveApproverType === 'review') {
       return u.status !== 'inactive';
     } else {
-      const roleKey = String((u as { accessLevel?: { key?: string } })?.accessLevel?.key || u.role || '').toLowerCase();
+      const roleKey = String((uCandidate.rbac_role_key || (u as { accessLevel?: { key?: string } })?.accessLevel?.key || u.role || '')).toLowerCase();
+      const isBoundDocConsultant = entity.toLowerCase() !== 'template' && Boolean(documentId) && isConsultant;
       const perms = (u as { permissions?: string[] })?.permissions;
       const hasApprovePerm = Array.isArray(perms) && (perms.includes('templates.approve') || perms.includes('documents.approve'));
       const isApprover = u.template_approver === 'yes' ||
         hasApprovePerm ||
+        isBoundDocConsultant ||
         roleKey === 'approver' ||
         roleKey === 'approver_reviewer' ||
         roleKey === 'admin' ||

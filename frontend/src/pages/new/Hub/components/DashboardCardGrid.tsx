@@ -103,7 +103,6 @@ export default function DashboardCardGrid({
         const isOwner = currentUser ? Number(item.created_by) === Number(currentUser.id) : false;
         const isInvolved = isOwner || isUserAssignedToItem(item, currentUser);
         const viewAllLocked = viewAllReadOnly && !isInvolved;
-        const isAdminRole = isAdminActor(currentUser);
         const canViewRow = canViewEntity(currentUser, isTemplate)
           || (!isTemplate && ['published', 'active'].includes(String(item.status || '').toLowerCase()) && canAccessDocumentFiles(currentUser))
           || isAuditor;
@@ -113,7 +112,7 @@ export default function DashboardCardGrid({
         const canCreateDocRow = canCreateEntity(currentUser, 'document');
         const canObsoleteRow = canObsoleteEntity(currentUser, isTemplate);
         const canDeleteRow = canDeleteOrPullBackEntity(currentUser, isTemplate, item);
-        const canResume = !isAuditor && !isConsultant && !viewAllLocked && (item.status === 'archive_draft' ? canObsoleteRow : canEditRow) && (isOwner || isAdminRole || isInvolved);
+        const canResume = !isAuditor && !isConsultant && !viewAllLocked && (item.status === 'archive_draft' ? (canObsoleteRow && isInvolved) : canEditRow);
         const _canSeeDelete = !isAuditor && !isConsultant && !viewAllLocked && canDeleteRow;
         void _canSeeDelete;
 
@@ -392,7 +391,7 @@ export default function DashboardCardGrid({
                       </button>
                     ) : null
                   ) : item.status === 'archive_reviewed' ? (
-                    (!isAuditor && !isConsultant && !viewAllLocked && canObsoleteRow && (isOwner || isAdminRole || isInvolved)) ? (
+                    (!isAuditor && !isConsultant && !viewAllLocked && canObsoleteRow && isInvolved) ? (
                       <button
                         onClick={() => onAction('archive_edit', item.id!, item.itemType)}
                         className="p-1.5 bg-amber-600 hover:bg-amber-700 text-white rounded-lg flex items-center justify-center transition-colors shadow-sm"

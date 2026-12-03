@@ -711,7 +711,7 @@ app.post('/api/tasks', authenticateToken, async (req: Request, res: Response) =>
 
 app.get('/api/documents', authenticateToken, async (req: Request, res: Response) => {
   try {
-    const docs = await dbOps.getUserAccessibleDocuments(req.user!.userId);
+    const docs = await dbOps.getUserAccessibleDocuments(req.user!.userId, req.user);
     res.json(docs);
   } catch (error) {
     console.error('Error fetching documents list:', error);
