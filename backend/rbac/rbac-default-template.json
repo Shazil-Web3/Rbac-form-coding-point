@@ -244,7 +244,8 @@
     "consultant": [
       "documents.approve",
       "documents.comment",
-      "documents.review"
+      "documents.review",
+      "documents.view"
     ],
     "trainer": [
       "calendar.view",

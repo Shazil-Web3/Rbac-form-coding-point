@@ -370,6 +370,27 @@ async function runRbacMigration(poolOrConnection: any) {
       }
     }
 
+    // Align live Consultant role_permissions with the client default matrix screenshot (View Document enabled).
+    {
+      const seedKey = 'rbac:v10:consultant-view-document';
+      const { rows: [v10Marker] }: any = await connection.query(
+        'SELECT seed_key FROM permission_seed_state WHERE seed_key = $1', [seedKey]
+      );
+      if (!v10Marker) {
+        const consultantRoleId = roleIdByKey.get('consultant');
+        const docViewPermId = permissionIdByKey.get('documents.view');
+        if (consultantRoleId && docViewPermId) {
+          await connection.query(
+            'INSERT INTO role_permissions (role_id, permission_id) VALUES ($1, $2) ON CONFLICT DO NOTHING',
+            [consultantRoleId, docViewPermId]
+          );
+        }
+        await connection.query(
+          'INSERT INTO permission_seed_state (seed_key) VALUES ($1) ON CONFLICT DO NOTHING', [seedKey]
+        );
+      }
+    }
+
     // Each Training row of the RBAC matrix now guards its own part of the training module, so the roles that already used
     // those parts (Org Admin: everything; managers: reports, records, assignments) get the rows once. Later edits in the
     // RBAC dashboard are not touched.

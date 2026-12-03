@@ -100,11 +100,11 @@ const BUILTIN_PERMISSIONS = {
     ['documents', 'view'], ['documents', 'file_access']
   ],
   // Consultant (external): may view, comment, review and approve the assigned
-  // in-review documents only. Never edit, create, delete, obsolete or touch
-  // templates. The per-document binding is enforced in resourceAccessChecks,
-  // not by these global grants.
+  // in-review documents only. Never file_access, edit, create, delete, obsolete
+  // or touch templates. The per-document binding is enforced in
+  // resourceAccessChecks, not by these global grants.
   consultant: [
-    ['documents', 'view'], ['documents', 'file_access'],
+    ['documents', 'view'],
     ['documents', 'comment'], ['documents', 'review'], ['documents', 'approve']
   ],
   // Trainer: training plus review of assigned documents. No templates, no publishing.
@@ -176,7 +176,7 @@ const MATRIX_ROLE_ROWS: Record<string, string[]> = {
     'reassignOthers', 'viewTemplate', 'fileAccess', 'assignments', 'trainingReports', 'trainingRecords', 'classes'],
   view_only: ['viewDocument', 'classes'],
   temporary_view: ['fileAccess'],
-  consultant: ['documentReview'],
+  consultant: ['viewDocument', 'documentReview'],
   tech_support: ['createPersonalAccount', 'resetPassword', 'auditTrail', 'viewTemplate', 'viewDocument', 'fileAccess',
     'classes'],
   trainer: ['personalCalendar', 'viewDocument', 'fileAccess', 'documentReview', 'classes'],

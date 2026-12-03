@@ -238,5 +238,5 @@ test('POST /api/rbac/revert-default uses rbac-default-template.json even when rb
   assert.equal(byRole.author.includes('tasks.reassign_own'), true);
   assert.equal(byRole.org_admin.includes('documents.delete'), true);
   assert.deepEqual(byRole.temporary_view, ['documents.file_access']);
-  assert.deepEqual(byRole.consultant.sort(), ['documents.approve', 'documents.comment', 'documents.review']);
+  assert.deepEqual(byRole.consultant.sort(), ['documents.approve', 'documents.comment', 'documents.review', 'documents.view']);
 });
