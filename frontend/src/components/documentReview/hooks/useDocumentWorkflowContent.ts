@@ -420,6 +420,7 @@ export const useDocumentWorkflowContent = (
   }, [pagesContainerRef]);
 
   const manualSaveContent = async (contentOverride = null) => {
+    if (readOnly) return true;
     const documentId = parsedTemplate?.document_id || parsedTemplate?.id;
     // FIX: Read fresh DOM content to capture any highlights that may not have
     // propagated to contentHtml state yet (e.g., user clicks Save right after adding comment)

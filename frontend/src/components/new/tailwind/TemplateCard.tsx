@@ -1,6 +1,16 @@
 import React, { useState } from 'react';
 import type { AuthUser } from '../../../types';
-import { hasPermission, isAdminActor } from '../../../utils/permissions';
+import {
+  canApproveEntity,
+  canCreateEntity,
+  canDeleteOrPullBackEntity,
+  canEditEntity,
+  canObsoleteEntity,
+  canReviewEntity,
+  canViewEntity,
+  hasPermission,
+  isAdminActor,
+} from '../../../utils/permissions';
 
 /** A person in a card's approver list. */
 interface CardApprover {
@@ -22,6 +32,7 @@ export interface TemplateCardData {
   usage_count?: number;
   locked?: boolean;
   approvers?: CardApprover[];
+  template_approvers?: unknown;
   due_date?: string;
   created_by?: string | number;
 }
@@ -57,17 +68,16 @@ export default function TemplateCard({ template, onAction, currentUser }: Templa
   // Old: const isAdmin = currentUser?.role === 'admin';
   // Each button now follows a row of the RBAC dashboard matrix. "Owner or admin" stays as the ownership rule:
   // the owner, or someone with org-wide user management (what role 'admin' used to mean), may act on the item.
-  const isOwner = Number(created_by) === Number(currentUser?.id);
   const isAdminLike = isAdminActor(currentUser);
-  const ownsOrAdmin = isOwner || isAdminLike;
-  const canViewRow = hasPermission(currentUser, 'templates.view');
-  const canEditRow = hasPermission(currentUser, 'templates.edit');
-  const canCreateRow = hasPermission(currentUser, 'templates.create');
-  const canCreateDocRow = hasPermission(currentUser, 'documents.create');
-  const canDeleteRow = hasPermission(currentUser, 'templates.delete_draft');
-  const canReviewRow = hasPermission(currentUser, 'templates.review');
-  const canApproveRow = hasPermission(currentUser, 'templates.approve');
-  const canObsoleteRow = hasPermission(currentUser, 'templates.obsolete');
+  const canViewRow = canViewEntity(currentUser, 'template');
+  const canEditRow = canEditEntity(currentUser, 'template', template);
+  const canCreateRow = canCreateEntity(currentUser, 'template');
+  const canCreateDocRow = canCreateEntity(currentUser, 'document');
+  const canDeleteRow = canDeleteOrPullBackEntity(currentUser, 'template', template);
+  const canReviewRow = canReviewEntity(currentUser, 'template', template);
+  const canApproveRow = canApproveEntity(currentUser, 'template', template);
+  const canApproveGlobal = hasPermission(currentUser, 'templates.approve');
+  const canObsoleteRow = canObsoleteEntity(currentUser, 'template');
 
   // Version formatted with lowercase 'v' prefix
   const formattedVersion = version
@@ -231,7 +241,7 @@ export default function TemplateCard({ template, onAction, currentUser }: Templa
             <div className="flex gap-1">
               <button 
                 onClick={() => onAction('edit', id)}
-                disabled={!ownsOrAdmin || !canEditRow}
+                disabled={!canEditRow}
                 className="p-1.5 text-on-surface-variant hover:text-primary hover:bg-surface-container rounded disabled:opacity-40" 
                 title="Edit"
               >
@@ -239,7 +249,7 @@ export default function TemplateCard({ template, onAction, currentUser }: Templa
               </button>
               <button 
                 onClick={() => onAction('submit', id)}
-                disabled={!ownsOrAdmin || !canEditRow}
+                disabled={!canEditRow}
                 className="p-1.5 text-on-surface-variant hover:text-primary hover:bg-surface-container rounded disabled:opacity-40" 
                 title="Submit for Review"
               >
@@ -247,7 +257,7 @@ export default function TemplateCard({ template, onAction, currentUser }: Templa
               </button>
               <button 
                 onClick={() => onAction('delete', id)}
-                disabled={!isOwner || !canDeleteRow}
+                disabled={!canDeleteRow}
                 className="p-1.5 text-error hover:bg-error-container rounded disabled:opacity-40" 
                 title="Delete"
               >
@@ -309,7 +319,7 @@ export default function TemplateCard({ template, onAction, currentUser }: Templa
                   <div className="absolute right-0 bottom-full mb-2 w-48 rounded-lg bg-surface-container-lowest border border-outline-variant shadow-lg z-40 py-1 text-xs text-left">
                     <button
                       onClick={() => { setMenuOpen(false); onAction('review', id); }}
-                      disabled={!(canReviewRow || canApproveRow)}
+                      disabled={!(normalizedStatus === 'pending_approval' ? canApproveRow : (canReviewRow || canApproveRow))}
                       className="w-full px-4 py-2 hover:bg-surface-container-low text-on-surface disabled:opacity-40 flex items-center gap-2 font-semibold"
                     >
                       <span className="material-symbols-outlined" style={{ fontSize: '16px' }}>rate_review</span>
@@ -317,7 +327,7 @@ export default function TemplateCard({ template, onAction, currentUser }: Templa
                     </button>
                     <button
                       onClick={() => { setMenuOpen(false); onAction('publish', id); }}
-                      disabled={!canApproveRow || !(isAdminLike || (isOwner && approvers?.every(a => a.status === 'approved' || a.status === 'reviewed')))}
+                      disabled={!isAdminLike || !canApproveGlobal || normalizedStatus !== 'approved'}
                       className="w-full px-4 py-2 hover:bg-surface-container-low text-on-surface disabled:opacity-40 flex items-center gap-2 font-semibold"
                     >
                       <span className="material-symbols-outlined" style={{ fontSize: '16px' }}>publish</span>
@@ -325,7 +335,7 @@ export default function TemplateCard({ template, onAction, currentUser }: Templa
                     </button>
                     <button
                       onClick={() => { setMenuOpen(false); onAction('revert', id); }}
-                      disabled={!isOwner || !canDeleteRow}
+                      disabled={!canDeleteRow}
                       className="w-full px-4 py-2 hover:bg-surface-container-low text-on-surface disabled:opacity-40 flex items-center gap-2 font-semibold"
                     >
                       <span className="material-symbols-outlined" style={{ fontSize: '16px' }}>settings_backup_restore</span>
@@ -333,7 +343,7 @@ export default function TemplateCard({ template, onAction, currentUser }: Templa
                     </button>
                     <button
                       onClick={() => { setMenuOpen(false); onAction('unsubmit', id); }}
-                      disabled={!isOwner || !canDeleteRow}
+                      disabled={!canDeleteRow}
                       className="w-full px-4 py-2 hover:bg-surface-container-low text-on-surface disabled:opacity-40 flex items-center gap-2 font-semibold"
                     >
                       <span className="material-symbols-outlined" style={{ fontSize: '16px' }}>undo</span>

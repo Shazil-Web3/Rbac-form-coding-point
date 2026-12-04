@@ -1,7 +1,18 @@
 import React, { useState } from 'react';
 import CompletionRate from './CompletionRate';
 import type { AuthUser } from '../../../types';
-import { hasPermission, isAdminActor } from '../../../utils/permissions';
+import {
+  canAccessDocumentFiles,
+  canApproveEntity,
+  canCreateEntity,
+  canDeleteOrPullBackEntity,
+  canEditEntity,
+  canObsoleteEntity,
+  canReviewEntity,
+  canViewEntity,
+  hasPermission,
+  isAdminActor,
+} from '../../../utils/permissions';
 
 /** A person in a card's approver list. */
 interface CardApprover {
@@ -24,7 +35,9 @@ export interface DocumentCardData {
   document_number?: string;
   source_template?: string;
   category?: string;
+  department?: string | null;
   approvers?: CardApprover[];
+  template_approvers?: unknown;
   created_by?: string | number;
 }
 
@@ -59,17 +72,16 @@ export default function DocumentCard({ document, onAction, currentUser }: Docume
   // Old: const isAdmin = currentUser?.role === 'admin';
   // Each button now follows a row of the RBAC dashboard matrix. "Owner or admin" stays as the ownership rule:
   // the owner, or someone with org-wide user management (what role 'admin' used to mean), may act on the item.
-  const isOwner = Number(created_by) === Number(currentUser?.id);
   const isAdminLike = isAdminActor(currentUser);
-  const ownsOrAdmin = isOwner || isAdminLike;
-  const canViewRow = hasPermission(currentUser, 'documents.view');
-  const canEditRow = hasPermission(currentUser, 'documents.edit');
-  const canCreateRow = hasPermission(currentUser, 'documents.create');
-  const canDeleteRow = hasPermission(currentUser, 'documents.delete');
-  const canReviewRow = hasPermission(currentUser, 'documents.review');
-  const canApproveRow = hasPermission(currentUser, 'documents.approve');
-  const canObsoleteRow = hasPermission(currentUser, 'documents.obsolete');
-  const canExportRow = hasPermission(currentUser, 'documents.file_access');
+  const canViewRow = canViewEntity(currentUser, 'document');
+  const canEditRow = canEditEntity(currentUser, 'document', document);
+  const canCreateRow = canCreateEntity(currentUser, 'document');
+  const canDeleteRow = canDeleteOrPullBackEntity(currentUser, 'document', document);
+  const canReviewRow = canReviewEntity(currentUser, 'document', document);
+  const canApproveRow = canApproveEntity(currentUser, 'document', document);
+  const canApproveGlobal = hasPermission(currentUser, 'documents.approve');
+  const canObsoleteRow = canObsoleteEntity(currentUser, 'document');
+  const canExportRow = canAccessDocumentFiles(currentUser);
 
   // Version formatted with lowercase 'v' prefix
   const formattedVersion = version
@@ -228,7 +240,7 @@ export default function DocumentCard({ document, onAction, currentUser }: Docume
             <div className="flex gap-1">
               <button 
                 onClick={() => onAction('edit', id)}
-                disabled={!ownsOrAdmin || !canEditRow}
+                disabled={!canEditRow}
                 className="p-1.5 text-on-surface-variant hover:text-primary hover:bg-surface-container rounded disabled:opacity-40" 
                 title="Edit"
               >
@@ -236,7 +248,7 @@ export default function DocumentCard({ document, onAction, currentUser }: Docume
               </button>
               <button 
                 onClick={() => onAction('submit', id)}
-                disabled={!ownsOrAdmin || !canEditRow}
+                disabled={!canEditRow}
                 className="p-1.5 text-on-surface-variant hover:text-primary hover:bg-surface-container rounded disabled:opacity-40" 
                 title="Submit for Review"
               >
@@ -244,7 +256,7 @@ export default function DocumentCard({ document, onAction, currentUser }: Docume
               </button>
               <button 
                 onClick={() => onAction('delete', id)}
-                disabled={!isOwner || !canDeleteRow}
+                disabled={!canDeleteRow}
                 className="p-1.5 text-error hover:bg-error-container rounded disabled:opacity-40" 
                 title="Delete"
               >
@@ -306,7 +318,7 @@ export default function DocumentCard({ document, onAction, currentUser }: Docume
                   <div className="absolute right-0 bottom-full mb-2 w-48 rounded-lg bg-surface-container-lowest border border-outline-variant shadow-lg z-40 py-1 text-xs text-left">
                     <button
                       onClick={() => { setMenuOpen(false); onAction('review', id); }}
-                      disabled={!(canReviewRow || canApproveRow)}
+                      disabled={!(normalizedStatus === 'pending_approval' ? canApproveRow : (canReviewRow || canApproveRow))}
                       className="w-full px-4 py-2 hover:bg-surface-container-low text-on-surface disabled:opacity-40 flex items-center gap-2 font-semibold"
                     >
                       <span className="material-symbols-outlined" style={{ fontSize: '16px' }}>rate_review</span>
@@ -314,7 +326,7 @@ export default function DocumentCard({ document, onAction, currentUser }: Docume
                     </button>
                     <button
                       onClick={() => { setMenuOpen(false); onAction('publish', id); }}
-                      disabled={!canApproveRow || !(isAdminLike || (isOwner && approvers?.every(a => a.status === 'approved' || a.status === 'reviewed')))}
+                      disabled={!isAdminLike || !canApproveGlobal || normalizedStatus !== 'approved'}
                       className="w-full px-4 py-2 hover:bg-surface-container-low text-on-surface disabled:opacity-40 flex items-center gap-2 font-semibold"
                     >
                       <span className="material-symbols-outlined" style={{ fontSize: '16px' }}>publish</span>
@@ -322,7 +334,7 @@ export default function DocumentCard({ document, onAction, currentUser }: Docume
                     </button>
                     <button
                       onClick={() => { setMenuOpen(false); onAction('revert', id); }}
-                      disabled={!isOwner || !canDeleteRow}
+                      disabled={!canDeleteRow}
                       className="w-full px-4 py-2 hover:bg-surface-container-low text-on-surface disabled:opacity-40 flex items-center gap-2 font-semibold"
                     >
                       <span className="material-symbols-outlined" style={{ fontSize: '16px' }}>settings_backup_restore</span>
@@ -330,7 +342,7 @@ export default function DocumentCard({ document, onAction, currentUser }: Docume
                     </button>
                     <button
                       onClick={() => { setMenuOpen(false); onAction('unsubmit', id); }}
-                      disabled={!isOwner || !canDeleteRow}
+                      disabled={!canDeleteRow}
                       className="w-full px-4 py-2 hover:bg-surface-container-low text-on-surface disabled:opacity-40 flex items-center gap-2 font-semibold"
                     >
                       <span className="material-symbols-outlined" style={{ fontSize: '16px' }}>undo</span>

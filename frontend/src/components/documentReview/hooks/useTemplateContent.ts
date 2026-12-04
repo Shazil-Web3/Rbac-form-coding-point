@@ -459,6 +459,7 @@ export const useTemplateContent = (
   }, [pagesContainerRef]);
 
   const manualSaveContent = async (contentOverride: any = null) => {
+    if (readOnly) return true;
     const templateId = parsedTemplate?.id || parsedTemplate?.template_id;
     // FIX: Read fresh DOM content to capture any highlights that may not have
     // propagated to contentHtml state yet (e.g., user clicks Save right after adding comment)

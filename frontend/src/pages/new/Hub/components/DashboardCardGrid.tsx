@@ -21,8 +21,6 @@ import {
   canDeleteOrPullBackEntity,
   canObsoleteEntity,
   isAdminActor,
-  isSoleAuthorApprover,
-  SOLE_AUTHOR_APPROVAL_BLOCKED_MSG,
 } from '../../../../utils/permissions';
 import { getActiveRbacKey } from '../../../../components/shared/scopedRoles';
 
@@ -322,18 +320,12 @@ export default function DashboardCardGrid({
                     const isApprovalStage = statusLower === 'pending_approval' || statusLower === 'approved';
                     const hasStagePerm = isApprovalStage ? canApproveRow : canReviewRow;
                     const canActOnReview = !isAuditor && !viewAllLocked && hasStagePerm && isInvolvedInHubItem(item, currentUser);
-                    const approveBlockedByAuthor = isApprovalStage && isSoleAuthorApprover(currentUser, item, isTemplate);
                     if (canActOnReview) {
                       return (
                         <button
-                          onClick={() => !approveBlockedByAuthor && onAction('review', item.id!, item.itemType)}
-                          disabled={approveBlockedByAuthor}
-                          className={`p-1.5 rounded-lg flex items-center justify-center transition-colors shadow-sm ${
-                            approveBlockedByAuthor
-                              ? 'bg-surface-container-high text-on-surface-variant/40 cursor-not-allowed'
-                              : 'bg-blue-700 hover:bg-blue-800 text-white'
-                          }`}
-                          title={approveBlockedByAuthor ? SOLE_AUTHOR_APPROVAL_BLOCKED_MSG : 'Review'}
+                          onClick={() => onAction('review', item.id!, item.itemType)}
+                          className="p-1.5 rounded-lg flex items-center justify-center transition-colors shadow-sm bg-blue-700 hover:bg-blue-800 text-white"
+                          title="Review / Open"
                         >
                           <span className="material-symbols-outlined text-[16px]">rate_review</span>
                         </button>
