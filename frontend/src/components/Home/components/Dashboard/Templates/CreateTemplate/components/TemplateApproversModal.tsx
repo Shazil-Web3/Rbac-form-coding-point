@@ -207,12 +207,15 @@ const TemplateApproversModal = ({
                                        roleKey === 'admin' ||
                                        roleKey === 'org_admin' ||
                                        roleKey === 'approver' ||
+                                       roleKey === 'reviewer' ||
+                                       roleKey === 'review_approval' ||
                                        roleKey === 'approver_reviewer' ||
+                                       (!isTpl && roleKey === 'author') ||
                                        roleKey === 'superadmin' ||
                                        roleKey === 'super_admin';
                     const hasDesignatedApprovers = users.some(u => {
-                      const rk = String((u as { accessLevel?: { key?: string } })?.accessLevel?.key || u.role || '').toLowerCase();
-                      return u.template_approver === 'yes' || rk === 'approver' || rk === 'approver_reviewer';
+                      const rk = String((u as { rbac_role_key?: string | null; accessLevel?: { key?: string } })?.rbac_role_key || (u as { accessLevel?: { key?: string } })?.accessLevel?.key || u.role || '').toLowerCase();
+                      return u.template_approver === 'yes' || rk === 'approver' || rk === 'review_approval' || rk === 'approver_reviewer';
                     });
                     return hasDesignatedApprovers ? isApprover : user.status !== 'inactive';
                   }

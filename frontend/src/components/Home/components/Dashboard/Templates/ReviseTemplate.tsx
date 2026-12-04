@@ -6,7 +6,7 @@ import { Form, Button, Row, Col, Tabs, Badge, Dropdown, Empty, Tooltip, ConfigPr
 import { FileTextOutlined, SaveOutlined, FileTextTwoTone, EditOutlined, FileSearchOutlined, MessageOutlined, LeftOutlined, RightOutlined, DownOutlined, PaperClipOutlined, BookOutlined, HistoryOutlined, ArrowLeftOutlined } from '@ant-design/icons';
 import moment from 'moment';
 import apiClient from '../../../../../api/apiClient';
-import { canCommentEntity, canEditEntity } from '../../../../../utils/permissions';
+import { canCommentEntity, canCreateEntity, canEditEntity } from '../../../../../utils/permissions';
 
 import { debounce } from 'lodash';
 import { stripCommentHighlights } from '../../../../../utils/templateUtils';
@@ -27,7 +27,7 @@ import { defaultDueDatePickerValue } from '../../../../../utils/defaultDueDate';
 const ReviseTemplate = ({ fetchUserData, template, user, users, categories, departments, templates = [], onCancel, onSuccess, readOnly = false }: TemplateEditorScreenProps) => {
   const [form] = Form.useForm();
   const navigate = useNavigate();
-  const canEditTpl = !readOnly && canEditEntity(user, 'template');
+  const canEditTpl = !readOnly && (canEditEntity(user, 'template', template) || canCreateEntity(user, 'template'));
   const canCommentTpl = canCommentEntity(user, 'template');
 
   const handleCancelClick = (e: React.SyntheticEvent) => {

@@ -1889,8 +1889,11 @@ const ReviseDocument = ({ fetchUserData, document, user, users, templates, depar
                     } else {
                       const rk = String((u as { rbac_role_key?: string | null; role?: string | null }).rbac_role_key || u.role || '').toLowerCase();
                       const isBoundConsultant = Boolean((u as { is_consultant?: boolean }).is_consultant) || rk === 'consultant';
-                      const isApprover = u.template_approver === 'yes' || u.role === 'admin' || u.role === 'approver' || u.role === 'superadmin' || isBoundConsultant;
-                      const hasDesignated = users.some(user => user.template_approver === 'yes' || user.role === 'approver');
+                      const isApprover = u.template_approver === 'yes' || rk === 'admin' || rk === 'org_admin' || rk === 'approver' || rk === 'reviewer' || rk === 'review_approval' || rk === 'author' || rk === 'superadmin' || rk === 'super_admin' || isBoundConsultant;
+                      const hasDesignated = users.some(user => {
+                        const urk = String((user as { rbac_role_key?: string | null; role?: string | null }).rbac_role_key || user.role || '').toLowerCase();
+                        return user.template_approver === 'yes' || urk === 'approver' || urk === 'review_approval';
+                      });
                       return hasDesignated ? isApprover : u.status !== 'inactive';
                     }
                   })

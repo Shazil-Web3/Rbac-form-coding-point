@@ -140,8 +140,12 @@ const TemplateApproversModal = ({
                   if (approverType === 'review') {
                     return user.status !== 'inactive';
                   } else {
-                    const isApprover = user.template_approver === 'yes' || user.role === 'admin' || user.role === 'approver' || user.role === 'superadmin';
-                    const hasDesignated = users.some(u => u.template_approver === 'yes' || u.role === 'approver');
+                    const rk = String((user as { rbac_role_key?: string | null; accessLevel?: { key?: string } })?.rbac_role_key || (user as { accessLevel?: { key?: string } })?.accessLevel?.key || user.role || '').toLowerCase();
+                    const isApprover = user.template_approver === 'yes' || rk === 'admin' || rk === 'org_admin' || rk === 'approver' || rk === 'reviewer' || rk === 'review_approval' || rk === 'superadmin' || rk === 'super_admin';
+                    const hasDesignated = users.some(u => {
+                      const urk = String((u as { rbac_role_key?: string | null; accessLevel?: { key?: string } })?.rbac_role_key || (u as { accessLevel?: { key?: string } })?.accessLevel?.key || u.role || '').toLowerCase();
+                      return u.template_approver === 'yes' || urk === 'approver' || urk === 'review_approval';
+                    });
                     return hasDesignated ? isApprover : user.status !== 'inactive';
                   }
                 })

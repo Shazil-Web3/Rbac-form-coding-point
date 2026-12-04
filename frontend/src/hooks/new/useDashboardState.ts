@@ -919,7 +919,7 @@ export default function useDashboardState(
       const s = (item.status || '').toLowerCase();
       return type === 'document' && ['pending_review', 'reviewed', 'pending_approval', 'pending_revision'].includes(s);
     }
-    if (isAdminActor(user) || getActiveRbacKey(user) === 'project_manager') return true;
+    if (isAdminActor(user) || (type === 'template' && getActiveRbacKey(user) === 'project_manager')) return true;
     if (Number(item.created_by) === Number(user.id)) return true;
     // Client: a Reviewer / Approver sees all Published items of the organization (the backend sends them), not only the
     // ones they are invited to.

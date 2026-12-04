@@ -28,7 +28,7 @@ import { defaultDueDatePickerValue } from '../../../../../utils/defaultDueDate';
 const EditTemplate = ({ fetchUserData, template, user, users, categories, departments, templates = [], onCancel, onSuccess, readOnly = false }: TemplateEditorScreenProps) => {
   const [form] = Form.useForm();
   const navigate = useNavigate();
-  const canEditTpl = !readOnly && canEditEntity(user, 'template');
+  const canEditTpl = !readOnly && canEditEntity(user, 'template', template);
   const canCommentTpl = canCommentEntity(user, 'template');
 
   const handleCancelClick = (e: React.SyntheticEvent) => {

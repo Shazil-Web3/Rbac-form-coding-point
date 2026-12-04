@@ -169,21 +169,25 @@ export default function UnifiedApproversModal({
       return u.status !== 'inactive';
     } else {
       const roleKey = String((uCandidate.rbac_role_key || (u as { accessLevel?: { key?: string } })?.accessLevel?.key || u.role || '')).toLowerCase();
-      const isBoundDocConsultant = entity.toLowerCase() !== 'template' && Boolean(documentId) && isConsultant;
+      const isTpl = entity.toLowerCase() === 'template';
+      const isBoundDocConsultant = !isTpl && Boolean(documentId) && isConsultant;
       const perms = (u as { permissions?: string[] })?.permissions;
       const hasApprovePerm = Array.isArray(perms) && (perms.includes('templates.approve') || perms.includes('documents.approve'));
       const isApprover = u.template_approver === 'yes' ||
         hasApprovePerm ||
         isBoundDocConsultant ||
         roleKey === 'approver' ||
+        roleKey === 'reviewer' ||
+        roleKey === 'review_approval' ||
         roleKey === 'approver_reviewer' ||
+        (!isTpl && roleKey === 'author') ||
         roleKey === 'admin' ||
         roleKey === 'org_admin' ||
         roleKey === 'superadmin' ||
         roleKey === 'super_admin';
       const hasDesignated = (users || []).some(user => {
-        const rk = String((user as { accessLevel?: { key?: string } })?.accessLevel?.key || user.role || '').toLowerCase();
-        return user.template_approver === 'yes' || rk === 'approver' || rk === 'approver_reviewer';
+        const rk = String((user as { rbac_role_key?: string | null; accessLevel?: { key?: string } })?.rbac_role_key || (user as { accessLevel?: { key?: string } })?.accessLevel?.key || user.role || '').toLowerCase();
+        return user.template_approver === 'yes' || rk === 'approver' || rk === 'review_approval' || rk === 'approver_reviewer';
       });
       return hasDesignated ? isApprover : u.status !== 'inactive';
     }

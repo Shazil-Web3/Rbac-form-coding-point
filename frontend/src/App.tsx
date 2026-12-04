@@ -5,6 +5,7 @@ import InvitedUserRegistration from "./components/InvitedUserRegistration";
 import { AuthProvider } from "./utils/authService";
 import ProtectedRoute from "./utils/ProtectedRoute";
 import { canViewHubDocuments } from "./utils/permissions";
+import { getActiveRbacKey, isScopedExternalUser, type MinimalScopedUser } from "./components/shared/scopedRoles";
 import RbacDashboardPage from "./pages/new/Workspace/RbacDashboardPage";
 import Home from "./components/Home/Home";
 // Global styles the old editor's entry file used to load for the whole app, and the pages and the TipTap editor still rely
@@ -29,6 +30,9 @@ import ReferencesPage from "./pages/new/Hub/ReferencesPage";
 import TrainingApp from "./training/TrainingApp";
 
 function App() {
+  const isInternalUser = (user: MinimalScopedUser | null | undefined) => !isScopedExternalUser(user);
+  const isNotConsultant = (user: MinimalScopedUser | null | undefined) => getActiveRbacKey(user) !== "consultant";
+
   return (
     <AuthProvider>
       <Router>
@@ -56,7 +60,7 @@ function App() {
 
           {/* Legacy fallback route for old dashboard */}
           <Route path="/old-home" element={
-            <ProtectedRoute>
+            <ProtectedRoute allowCheck={isInternalUser}>
               <Home />
             </ProtectedRoute>
           } />
@@ -70,12 +74,12 @@ function App() {
 
           {/* New UI Hub & Workspace Routes */}
           <Route path="/workspace/tasks" element={
-            <ProtectedRoute>
+            <ProtectedRoute allowCheck={isInternalUser}>
               <MyTasksPage />
             </ProtectedRoute>
           } />
           <Route path="/tasks" element={
-            <ProtectedRoute>
+            <ProtectedRoute allowCheck={isInternalUser}>
               <MyTasksPage />
             </ProtectedRoute>
           } />
@@ -100,34 +104,34 @@ function App() {
             </ProtectedRoute>
           } />
           <Route path="/workspace/trending" element={
-            <ProtectedRoute>
+            <ProtectedRoute allowCheck={isInternalUser}>
               <TrendingPage />
             </ProtectedRoute>
           } />
           <Route path="/calendar" element={
-            <ProtectedRoute>
+            <ProtectedRoute allowCheck={isInternalUser}>
               <CalendarPage />
             </ProtectedRoute>
           } />
           <Route path="/workspace/calendar" element={<Navigate to="/calendar" replace />} />
           <Route path="/training/*" element={
-            <ProtectedRoute>
+            <ProtectedRoute allowCheck={isInternalUser}>
               <TrainingApp />
             </ProtectedRoute>
           } />
           <Route path="/references" element={
-            <ProtectedRoute>
+            <ProtectedRoute allowCheck={isInternalUser}>
               <ReferencesPage />
             </ProtectedRoute>
           } />
           <Route path="/accounts" element={<Navigate to="/workspace/account-management" replace />} />
           <Route path="/published-docs" element={
-            <ProtectedRoute>
+            <ProtectedRoute allowCheck={isNotConsultant}>
               <UnifiedDashboard initialType="all" initialActiveTab="Published" />
             </ProtectedRoute>
           } />
           <Route path="/repository" element={
-            <ProtectedRoute>
+            <ProtectedRoute allowCheck={isInternalUser}>
               <UnifiedDashboard initialType="all" initialActiveTab="Archived" />
             </ProtectedRoute>
           } />

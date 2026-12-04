@@ -69,6 +69,7 @@ export default function EditDocumentHub() {
   });
 
   const handleStartRevision = async () => {
+    if (!canCreateEntity(user, 'document')) return;
     try {
       setLoading(true);
       const res = await apiClient.post(`/api/documents/${docId}/revise`);
@@ -79,7 +80,6 @@ export default function EditDocumentHub() {
       setIsRevising(true);
     } catch (err) {
       console.error('Error starting revision:', err);
-      setIsRevising(true);
     } finally {
       setLoading(false);
     }
