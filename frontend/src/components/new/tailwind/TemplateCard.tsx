@@ -355,6 +355,7 @@ export default function TemplateCard({ template, onAction, currentUser }: Templa
             </div>
           )}
 
+
           {/* Old Actions: do NOT show restore button on cards, only view audit trail is allowed */}
           {(normalizedStatus === 'old' || normalizedStatus === 'archived') && (
             <button 
