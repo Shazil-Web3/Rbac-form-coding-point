@@ -27,6 +27,7 @@ import WorkflowTab from './UnifiedPreviewModal/tabs/WorkflowTab';
 import ReferencesTab from './UnifiedPreviewModal/tabs/ReferencesTab';
 import StructureTab from './UnifiedPreviewModal/tabs/StructureTab';
 import NotesTab from './UnifiedPreviewModal/tabs/NotesTab';
+import DocumentRevisionHistoryTab from '../../documentReview/tabs/DocumentRevisionHistoryTab';
 import { getDisplayCategory } from '../../../pages/new/Hub/utils/dashboardUtils';
 import { useAuth } from '../../../utils/authService';
 import type { AuthUser } from '../../../types';
@@ -55,9 +56,18 @@ interface PreviewTab {
   icon: string;
 }
 
-function buildTabs(stage: PreviewStage, isDocument: boolean, isTemplate: boolean): PreviewTab[] {
+function buildTabs(stage: PreviewStage, isDocument: boolean, isTemplate: boolean, isTemporaryView = false): PreviewTab[] {
   const workflowLabel = (stage === 'published' || stage === 'archived') ? 'Approvers' : 'Workflow';
   const workflowIcon = (stage === 'published' || stage === 'archived') ? 'verified' : 'account_tree';
+
+  if (isTemporaryView && isDocument) {
+    return [
+      { id: 'content', label: 'Content', icon: 'article' },
+      { id: 'rev_history', label: 'Rev History', icon: 'history' },
+      { id: 'references', label: 'Reference', icon: 'menu_book' },
+      { id: 'workflow', label: 'Approver', icon: workflowIcon },
+    ];
+  }
 
   switch (stage) {
     case 'draft':
@@ -119,6 +129,7 @@ function TabContent({ tabId, item, isDocument, stage, user }: { tabId: string; i
   const shared = { item, isDocument, user };
   switch (tabId) {
     case 'overview': return <OverviewTab     {...shared} getDisplayCategory={getDisplayCategory} />;
+    case 'rev_history': return <DocumentRevisionHistoryTab documentId={item.document_id || item.id} />;
     case 'content': return <ContentTab item={item} dimmed={stage === 'archived'} />;
     case 'tasks': return <TasksTab item={item} />;
     case 'participants': return <ParticipantsTab item={item} isDocument={isDocument} />;
@@ -152,8 +163,12 @@ export default function UnifiedPreviewModal({ visible, item, onClose, onEdit, on
 
   const effectiveItem = detailedItem || item;
   const isDocument = effectiveItem ? effectiveItem.itemType !== 'template' : true;
+  const isTemporaryView = Boolean(
+    user?.accessLevel?.key === 'temporary_view' ||
+    (user as { activeRoleKeys?: string[] } | null | undefined)?.activeRoleKeys?.includes('temporary_view')
+  );
   const isTemplate = !isDocument;
-  const tabs = effectiveItem ? buildTabs(stage, isDocument, isTemplate) : [];
+  const tabs = effectiveItem ? buildTabs(stage, isDocument, isTemplate, isTemporaryView) : [];
 
   // Check if current user is an active reviewer/approver
   const isReviewerOrApprover = (() => {
@@ -197,7 +212,7 @@ export default function UnifiedPreviewModal({ visible, item, onClose, onEdit, on
   // Reset active tab and fetch full details when item changes or modal opens
   useEffect(() => {
     if (visible && item) {
-      setActiveTab('overview');
+      setActiveTab(isTemporaryView ? 'content' : 'overview');
       setDetailedItem(item);
       setLoadingDetails(true);
       const loadDetails = async () => {

@@ -116,13 +116,20 @@ app.get('/api/documents/approved', authenticateToken, async (req: Request, res: 
     if (!orgId) {
       return res.status(400).json({ error: 'Organization context is required' });
     }
-    const scope = await getRestrictedDocScope(req.user!.userId || req.user!.id);
+    const userId = req.user!.userId || req.user!.id;
+    const scope = await getRestrictedDocScope(userId, req.user);
     if (scope?.kind === 'consultant') {
       // Consultants never see approved / published documents.
-      return res.json([]);
+      return res.status(403).json({ error: 'Access denied' });
+    }
+    const canReadApproved =
+      userHasPermission(req.user, 'documents.view') ||
+      (scope?.kind === 'temporary_view' && userHasPermission(req.user, 'documents.file_access'));
+    if (!canReadApproved) {
+      return res.status(403).json({ error: 'Access denied: Missing document view permission' });
     }
     if (scope?.kind === 'temporary_view') {
-      const docs = await getScopedBoundDocuments(scope, orgId, req.user!.userId || req.user!.id);
+      const docs = await getScopedBoundDocuments(scope, orgId, userId);
       return res.json(docs.map((doc) => ({
         document_id: doc.document_id,
         title: doc.title,
@@ -227,6 +234,13 @@ app.get('/api/check-name-conflict', authenticateToken, async (req: Request, res:
 app.get('/api/all-docs', authenticateToken, async (req: Request, res: Response) => {
   try {
     const userId = req.user!.userId;
+    const scope = await getRestrictedDocScope(userId, req.user);
+    const canReadDocs =
+      userHasPermission(req.user, 'documents.view') ||
+      (scope?.kind === 'temporary_view' && userHasPermission(req.user, 'documents.file_access'));
+    if (!canReadDocs) {
+      return res.status(403).json({ error: 'Access denied: Missing documents.view permission' });
+    }
     const docs = await dbOps.getUserAccessibleDocuments(userId, req.user);
     res.json(docs);
   } catch (error) {
@@ -238,6 +252,13 @@ app.get('/api/all-docs', authenticateToken, async (req: Request, res: Response) 
 app.get('/api/my-docs/:userId', authenticateToken, async (req: Request, res: Response) => {
   try {
     const userId = req.user!.userId;
+    const scope = await getRestrictedDocScope(userId, req.user);
+    const canReadDocs =
+      userHasPermission(req.user, 'documents.view') ||
+      (scope?.kind === 'temporary_view' && userHasPermission(req.user, 'documents.file_access'));
+    if (!canReadDocs) {
+      return res.status(403).json({ error: 'Access denied: Missing documents.view permission' });
+    }
     const docs = await dbOps.getUserAccessibleDocuments(userId, req.user);
     res.json(docs);
   } catch (error) {
@@ -252,10 +273,17 @@ app.get(['/api/published-documents', '/api/published-docs'], authenticateToken, 
     const userId = req.user!.userId || req.user!.id;
     const orgId = req.user!.organization_id || req.user!.orgId;
     const scope = await getRestrictedDocScope(userId, req.user);
+    if (scope?.kind === 'consultant') {
+      return res.status(403).json({ error: 'Access denied' });
+    }
+    const canReadPublished =
+      userHasPermission(req.user, 'documents.view') ||
+      (scope?.kind === 'temporary_view' && userHasPermission(req.user, 'documents.file_access'));
+    if (!canReadPublished) {
+      return res.status(403).json({ error: 'Access denied: Missing documents.view permission' });
+    }
     if (scope) {
       // Auditor sees at most the assigned published documents (never Templates);
-      // Consultants never see published documents.
-      if (scope.kind === 'consultant') return res.json([]);
       const docs = await getScopedBoundDocuments(scope, orgId, userId);
       return res.json(docs.map((doc) => ({
         document_id: doc.document_id,
@@ -570,6 +598,9 @@ app.post('/api/create-document', authenticateToken, async (req: Request, res: Re
   console.log(content);
 
   const userId = req.user!.userId;
+  if (!userHasPermission(req.user, 'documents.create') || await getRestrictedDocScope(userId, req.user)) {
+    return res.status(403).json({ success: false, error: 'Forbidden: Missing documents.create permission' });
+  }
   const allowedStatuses = ['draft', 'pending_review', 'pending_approval'];
   let docStatus = typeof statusRaw === 'string' ? statusRaw.trim() : 'draft';
   if (!allowedStatuses.includes(docStatus)) {
@@ -2411,6 +2442,9 @@ app.post('/api/documents/:id/notes', authenticateToken, async (req: Request, res
 // PHASE 6: Audit Trail Endpoints
 app.get('/api/logs', authenticateToken, async (req: Request, res: Response) => {
   try {
+    if (!userHasPermission(req.user, 'audit.view')) {
+      return res.status(403).json({ success: false, error: 'Forbidden: Missing audit.view permission' });
+    }
     const orgId = req.user?.organization_id || req.user?.orgId;
     if (!orgId) {
       return res.json({ success: true, data: [] });
@@ -2455,7 +2489,27 @@ app.get('/api/logs', authenticateToken, async (req: Request, res: Response) => {
 app.get('/api/audit/document/:documentId/history', authenticateToken, async (req: Request, res: Response) => {
   try {
     const orgId = req.user?.organization_id || req.user?.orgId;
+    const userId = req.user?.userId || req.user?.id;
     const { documentId } = req.params;
+    const scope = await getRestrictedDocScope(userId, req.user);
+    const canAuditAll = !scope && userHasPermission(req.user, 'audit.view');
+    const canReadDocs =
+      userHasPermission(req.user, 'documents.view') ||
+      (scope?.kind === 'temporary_view' && userHasPermission(req.user, 'documents.file_access'));
+    if (!canAuditAll && !canReadDocs) {
+      return res.status(403).json({ success: false, error: 'Access denied' });
+    }
+    if (!canAuditAll) {
+      let ok = await assertUserDocumentAccess(documentId, userId, pool, 'read');
+      if (!ok && !scope) {
+        const [pubRows] = await pool.execute('SELECT organization_id, status FROM documents WHERE document_id = ?', [documentId]);
+        const status = String(pubRows?.[0]?.status || '').toLowerCase();
+        ok = Boolean(pubRows?.[0]) && String(pubRows[0].organization_id) === String(orgId) && ['published', 'revised', 'active'].includes(status);
+      }
+      if (!ok) {
+        return res.status(403).json({ success: false, error: 'Access denied' });
+      }
+    }
     const [docRows] = await pool.execute(
       'SELECT document_id, title, document_number, version, status FROM documents WHERE document_id = ? AND organization_id = ?',
       [documentId, orgId]

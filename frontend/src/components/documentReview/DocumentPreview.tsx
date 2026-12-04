@@ -39,6 +39,7 @@ import type { CleanViewMode } from './components/TemplatePreviewHeader';
 import AttachmentsTab from './tabs/AttachmentsTab';
 import ReferencesTab from './tabs/ReferencesTab';
 import TemplateImpactTab from './tabs/TemplateImpactTab';
+import DocumentRevisionHistoryTab from './tabs/DocumentRevisionHistoryTab';
 import { useDirectApprovalWarning } from '../shared/DirectApprovalWarning';
 import { defaultDueDatePickerValue } from '../../utils/defaultDueDate';
 
@@ -157,6 +158,10 @@ const DocumentPreview = ({
 
   const isAuthor = currentUser && parsedTemplate ? String(currentUser.id) === String(parsedTemplate.created_by) : false;
   const isAdminUser = isAdminActor(currentUser);
+  const isTemporaryView = Boolean(
+    currentUser?.accessLevel?.key === 'temporary_view' ||
+    (currentUser as { activeRoleKeys?: string[] } | null | undefined)?.activeRoleKeys?.includes('temporary_view')
+  );
   // Attachments (files / videos): author or admin as before, plus any role holding "Document Create" in the matrix (the upload
   // route itself requires documents.create), also while the document is in review (client, 2026-11-21: reviewers / approvers
   // must be able to add them).
@@ -530,6 +535,7 @@ const DocumentPreview = ({
                   />
                 }
               >
+                {!isTemporaryView && (
                 <TabPane 
                   tab={<span><FileTextOutlined /> Overview</span>} 
                   key="overview"
@@ -545,7 +551,9 @@ const DocumentPreview = ({
                     entityLabel="Document"
                   />
                 </TabPane>
+                )}
 
+                {!isTemporaryView && (
                 <TabPane 
                   tab={<span><HistoryOutlined /> Overview Progress</span>} 
                   key="overviewProgress"
@@ -558,6 +566,7 @@ const DocumentPreview = ({
                     entityLabel="Document"
                   />
                 </TabPane>
+                )}
 
                 <TabPane 
                   tab={<span><EditOutlined /> Content</span>} 
@@ -635,15 +644,24 @@ const DocumentPreview = ({
                   )}
                 </TabPane>
 
+                {!isTemporaryView && (
                 <TabPane 
                   tab={<span><FileTextOutlined /> Structure</span>} 
                   key="structure"
                 >
                   <TemplateStructureTab parsedTemplate={parsedTemplate} references={references} />
                 </TabPane>
+                )}
+
+                <TabPane
+                  tab={<span><HistoryOutlined /> Rev History</span>}
+                  key="revHistory"
+                >
+                  <DocumentRevisionHistoryTab documentId={parsedTemplate?.document_id || parsedTemplate?.id} />
+                </TabPane>
 
                 <TabPane 
-                  tab={<span><TeamOutlined /> Approvers</span>} 
+                  tab={<span><TeamOutlined /> {isTemporaryView ? 'Approver' : 'Approvers'}</span>} 
                   key="approvers"
                 >
                   <TemplateApproversTab 
@@ -667,6 +685,7 @@ const DocumentPreview = ({
                   )}
                 </TabPane>
 
+                {!isTemporaryView && (
                 <TabPane 
                   tab={<span><HistoryOutlined /> Activity</span>} 
                   key="activity"
@@ -677,7 +696,9 @@ const DocumentPreview = ({
                     references={references}
                   />
                 </TabPane>
+                )}
 
+                {!isTemporaryView && (
                 <TabPane 
                   tab={<span><MessageOutlined /> Notes</span>} 
                   key="notes"
@@ -690,7 +711,9 @@ const DocumentPreview = ({
                     onNotesChange={(newNotes: string) => setParsedTemplate((prev: PreviewItem | null) => ({ ...prev, notes: newNotes }))}
                   />
                 </TabPane>
+                )}
 
+                {!isTemporaryView && (
                 <TabPane 
                   tab={<span><PaperClipOutlined /> Attachments</span>} 
                   key="attachments"
@@ -703,9 +726,10 @@ const DocumentPreview = ({
                     status={parsedTemplate?.status}
                   />
                 </TabPane>
+                )}
 
                 <TabPane 
-                  tab={<span><BookOutlined /> References</span>} 
+                  tab={<span><BookOutlined /> {isTemporaryView ? 'Reference' : 'References'}</span>} 
                   key="references"
                 >
                   <ReferencesTab 
@@ -713,18 +737,20 @@ const DocumentPreview = ({
                     manualReferences={manualReferences}
                     onReferencesChange={handleReferencesChange}
                     onManualReferencesChange={handleManualReferencesChange}
-                    canEdit={canEditReferences}
+                    canEdit={isTemporaryView ? false : canEditReferences}
                   />
                 </TabPane>
 
+                {!isTemporaryView && (
                 <TabPane 
                   tab={<span><TeamOutlined /> Impact</span>} 
                   key="impact"
                 >
                   <TemplateImpactTab parsedTemplate={parsedTemplate} currentUser={currentUser} />
                 </TabPane>
+                )}
 
-                {(canCirculateHere || (isAuthor && canEditDoc)) && (
+                {!isTemporaryView && (canCirculateHere || (isAuthor && canEditDoc)) && (
                   <TabPane 
                     tab={
                       <Badge dot status={parsedTemplate.status === 'draft' ? 'error' : 'success'} offset={[5, 0]}>

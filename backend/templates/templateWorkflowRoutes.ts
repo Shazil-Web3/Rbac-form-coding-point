@@ -370,7 +370,7 @@ app.put('/api/template_approve/:templateId', authenticateToken, async (req: Requ
     // Old: const isAdmin = userObj.role === 'admin' || userObj.role === 'author' || userObj.role === '1';
     // Now RBAC decides who may act on any template without being listed as its reviewer / approver.
     // Client: somebody who is not invited to a record may only look at it. Only an admin may act without being listed.
-    const isAdmin = Boolean(req.user?.isSuperAdmin) || req.user?.role === 'admin';
+    const isAdmin = Boolean(req.user?.isSuperAdmin) || req.user?.role === 'admin' || req.user?.accessLevel?.key === 'org_admin';
     const isGlobalApprover = isAdmin;
 
     // Find and update approver status
@@ -538,7 +538,7 @@ app.put('/api/template_reject/:templateId', authenticateToken, refuseWhenArchive
     // Old: const isAdmin = userObj.role === 'admin' || userObj.role === 'author' || userObj.role === '1';
     // Now RBAC decides who may act on any template without being listed as its reviewer / approver.
     // Client: somebody who is not invited to a record may only look at it. Only an admin may act without being listed.
-    const isAdmin = Boolean(req.user?.isSuperAdmin) || req.user?.role === 'admin';
+    const isAdmin = Boolean(req.user?.isSuperAdmin) || req.user?.role === 'admin' || req.user?.accessLevel?.key === 'org_admin';
     const isGlobalApprover = isAdmin;
 
     // Find and update approver status

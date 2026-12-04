@@ -401,7 +401,7 @@ app.post('/api/invite_multiple_org_members/:orgId', authenticateToken, inviteLim
 app.get('/api/template_categories/:orgId', authenticateToken, async (req: Request, res: Response) => {
   try {
     const organizationId = req.params.orgId;
-    if (!verifyOrgAndRole(req, res, organizationId, false)) return;
+    if (!verifyOrgAndRole(req, res, organizationId, 'folders.access')) return;
 
     const query = `
       SELECT category_id, organization_id, category_name, category_prefix, folder_path, parent_category_id

@@ -18,8 +18,8 @@ import { findMissingMandatoryDepartments } from "./mandatoryApprovers";
 import { validateDocumentWorkflowAssignees } from "./workflowAssigneeGuard";
 
 /** Client rule (meeting of 2026-11-17): only an Admin / Super Admin may publish. Approvers do not. */
-function isAdminOrSuperAdmin(user: { role?: string; isSuperAdmin?: boolean } | undefined): boolean {
-  return Boolean(user?.isSuperAdmin) || user?.role === 'admin';
+function isAdminOrSuperAdmin(user: { role?: string; isSuperAdmin?: boolean; accessLevel?: { key?: string | null } | null } | undefined): boolean {
+  return Boolean(user?.isSuperAdmin) || user?.role === 'admin' || user?.accessLevel?.key === 'org_admin';
 }
 
 

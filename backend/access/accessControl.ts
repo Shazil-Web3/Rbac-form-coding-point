@@ -266,8 +266,18 @@ const ROUTE_PERMISSION_OVERRIDES: { method: string; pattern: RegExp; permission:
     { method, pattern: /^\/api\/lms\/entities\/(Curriculum|CurriculumRevision|Quiz|QuizQuestion|FieldSpecialty)(\/|$)/i, permission: { feature: 'training', action: 'curriculum' } },
     { method, pattern: /^\/api\/lms\/entities\/(Class|LibraryBatch|LibraryBatchReview|ScheduleItem)(\/|$)/i, permission: { feature: 'training', action: 'class_library' } },
   ])),
-  // ---- Folder access: the template folders (categories) list ----
+  // ---- Folder access: the template folders (categories) endpoints ----
   { method: 'GET', pattern: /^\/api\/template_categories\/[^/]+\/?$/, permission: { feature: 'folders', action: 'access' } },
+  { method: 'POST', pattern: /^\/api\/add_category\/[^/]+\/?$/, permission: { feature: 'folders', action: 'access' } },
+  { method: 'PUT', pattern: /^\/api\/update_category\/[^/]+\/?$/, permission: { feature: 'folders', action: 'access' } },
+  { method: 'DELETE', pattern: /^\/api\/delete_category\/?$/, permission: { feature: 'folders', action: 'access' } },
+
+  // ---- Document list & per-document history routes ----
+  { method: 'GET', pattern: /^\/api\/all-docs\/?$/, permission: { feature: 'documents', action: 'view' } },
+  { method: 'GET', pattern: /^\/api\/my-docs\/[^/]+\/?$/, permission: { feature: 'documents', action: 'view' } },
+  { method: 'GET', pattern: /^\/api\/published-doc(?:ument)?s\/?$/, permission: { feature: 'documents', action: 'view' } },
+  // History is verified in the handler for audit.view OR documents.view OR scoped Auditor documents.file_access + per-doc access.
+  { method: 'GET', pattern: /^\/api\/audit\/document\/[^/]+\/history\/?$/, permission: { feature: 'documents', action: 'view', openToAnyUser: true } },
   // ---- Report Access row: exporting the documents list is the report the site can generate ----
   { method: 'GET', pattern: /^\/api\/export-csv\/?$/, permission: { feature: 'reports', action: 'generate' } },
   // ---- Reset password row ----
